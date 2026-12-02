@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { del, dismissSession } from "../api";
+import { del, dismissSession, type FileTarget } from "../api";
 import type { Server } from "../servers";
 import TerminalTile, { type TerminalHandle } from "../term/TerminalTile";
 import MobileCompose from "./MobileCompose";
@@ -10,12 +10,15 @@ import type { GitAdviceTarget } from "./gitAdvice";
 import GitAdviceDialog from "./GitAdviceDialog";
 import GitAdviceMark from "./GitAdviceMark";
 import PaneTextReader from "./PaneTextReader";
+import FileViewer from "../files/FileViewer";
 import { dirTintStyle } from "./dirColor";
 import { readMobileFontSize, writeMobileFontSize, type MobileFontSize as MobileFontSizeValue } from "./mobileFontSize";
 import type { MobileSession, MobileSelection } from "./mobileModel";
 import { reconcileMobileSelection } from "./mobileModel";
 import { gitStateTitles, sessionTitle, TrackingMarks } from "./SessionMetadata";
 import type { Session, Tool } from "./types";
+
+type OpenFile = { server: Server; sessionId: number; file: FileTarget };
 
 type PaneTextTarget = {
   server: Server;
@@ -50,6 +53,7 @@ export default function MobileSessionView({
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [pendingSelectionKey, setPendingSelectionKey] = useState<string | null>(null);
   const [paneTextTarget, setPaneTextTarget] = useState<PaneTextTarget | null>(null);
+  const [fileTarget, setFileTarget] = useState<OpenFile | null>(null);
   const [gitAdviceTarget, setGitAdviceTarget] = useState<GitAdviceTarget | null>(null);
   const [terminating, setTerminating] = useState(false);
   const pointerStart = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -65,6 +69,7 @@ export default function MobileSessionView({
     if (!active) {
       setCreatorOpen(false);
       setPaneTextTarget(null);
+      setFileTarget(null);
       setGitAdviceTarget(null);
     }
   }
@@ -312,6 +317,7 @@ export default function MobileSessionView({
               onClose={() => {
                 dismissSession(selected.server, selected.session.id).then(() => onRefresh());
               }}
+              onOpenFile={(file) => setFileTarget({ server: selected.server, sessionId: selected.session.id, file })}
               sizePolicy="passive"
               controlsSlot={controlsSlot}
               touchScrollback
@@ -341,6 +347,14 @@ export default function MobileSessionView({
           open
           onClose={() => setPaneTextTarget(null)}
           trigger={paneTextTarget.trigger}
+        />
+      )}
+      {fileTarget && (
+        <FileViewer
+          server={fileTarget.server}
+          sessionId={fileTarget.sessionId}
+          file={fileTarget.file}
+          onClose={() => setFileTarget(null)}
         />
       )}
     </div>

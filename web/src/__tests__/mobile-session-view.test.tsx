@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, Profiler, useEffect, useImperativeHandle } from "react";
 import { createPortal } from "react-dom";
 import { vi } from "vitest";
+import type { FileTarget } from "../api";
 import MobileSessionView from "../grid/MobileSessionView";
 import type { MobileSession } from "../grid/mobileModel";
 import type { Session, Tool } from "../grid/types";
@@ -15,6 +16,7 @@ const terminalHandles = new Map<number, TerminalHandle>();
 // Each mounted terminal's onClose, by session id: what the real tile's own
 // "session ended — dismiss" overlay calls.
 const terminalClose = new Map<number, () => void>();
+const terminalOpenFile = new Map<number, (file: FileTarget) => void>();
 const terminalCalls: Array<{ sessionId: number; operation: "input" | "paste"; data: string }> = [];
 const terminalFontSizes: Array<{ sessionId: number; size: number }> = [];
 let terminalConnected = true;
@@ -28,16 +30,19 @@ vi.mock("../term/TerminalTile", () => ({
       sizePolicy,
       controlsSlot,
       touchScrollback,
+      onOpenFile,
     }: {
       sessionId: number;
       onClose: () => void;
       sizePolicy?: string;
       controlsSlot?: HTMLElement | null;
       touchScrollback?: boolean;
+      onOpenFile?: (file: FileTarget) => void;
     },
     ref,
   ) {
     terminalClose.set(sessionId, onClose);
+    if (onOpenFile) terminalOpenFile.set(sessionId, onOpenFile);
     let handle = terminalHandles.get(sessionId);
     if (!handle) {
       handle = {
@@ -163,6 +168,7 @@ beforeEach(() => {
   terminalAttached.mockClear();
   terminalHandles.clear();
   terminalClose.clear();
+  terminalOpenFile.clear();
   terminalCalls.length = 0;
   terminalFontSizes.length = 0;
   terminalConnected = true;
@@ -1149,4 +1155,23 @@ test("offers git advice from the header actions, outside the swipe slider", asyn
   expect(within(dialog).getByText("git -C /work/1 config core.untrackedCache true")).toBeInTheDocument();
   // Outside the header, so a touch inside the dialog never starts a session swipe.
   expect(header).not.toContainElement(dialog);
+});
+
+test("mobile opens a clicked file path in the viewer and Close removes it", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("file body"));
+  render(
+    <MobileSessionView
+      servers={[local]}
+      sessions={[session(1)]}
+      toolsByServer={{ local: tools }}
+      initialLoading={false}
+      onRefresh={vi.fn()}
+    />,
+  );
+  act(() => {
+    terminalOpenFile.get(1)!({ path: "a.txt", resolved: "/work/1/a.txt", kind: "text", size: 9, line: null });
+  });
+  const dialog = await screen.findByRole("dialog", { name: "/work/1/a.txt" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "/work/1/a.txt" })).not.toBeInTheDocument();
 });

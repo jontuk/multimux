@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
+import type { FileTarget } from "../api";
 import GridPage from "../grid/GridPage";
 import { dirTint } from "../grid/dirColor";
 import { soloDir } from "../grid/dirFilter";
@@ -13,11 +14,22 @@ const terminalLifecycle = vi.hoisted(() => ({ constructed: vi.fn(), attached: vi
 // Each mounted terminal's onClose, by session id: what the real tile's own
 // "session ended — dismiss" overlay calls.
 const terminalClose = vi.hoisted(() => new Map<number, () => void>());
+// Likewise each tile's onOpenFile: what a click on a confirmed file path calls.
+const terminalOpenFile = vi.hoisted(() => new Map<number, (file: FileTarget) => void>());
 
 vi.mock("../term/TerminalTile", async () => {
   const { useEffect, useRef } = await import("react");
-  function TerminalTileMock({ sessionId, onClose }: { sessionId: number; onClose: () => void }) {
+  function TerminalTileMock({
+    sessionId,
+    onClose,
+    onOpenFile,
+  }: {
+    sessionId: number;
+    onClose: () => void;
+    onOpenFile?: (file: FileTarget) => void;
+  }) {
     terminalClose.set(sessionId, onClose);
+    if (onOpenFile) terminalOpenFile.set(sessionId, onOpenFile);
     const constructed = useRef(false);
     if (!constructed.current) {
       constructed.current = true;
@@ -2379,4 +2391,28 @@ test("a tile whose repo has slow git status offers the advice dialog", async () 
 
   await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("desktop opens a clicked file path in the viewer and Close removes it", async () => {
+  stubMatchMedia(false);
+  const layout = { shape: { rows: 1, cols: 1 }, tiles: [{ serverId: "local", sessionId: 1 }] };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("/api/sessions/1/file")) return new Response("file body");
+    if (url.includes("/api/layout") && method === "GET") return new Response(JSON.stringify(layout));
+    if (url.includes("/api/layout") && method === "PUT") return new Response("{}");
+    if (url.includes("/api/sessions")) return new Response(JSON.stringify([sessions[0]]));
+    if (url.includes("/api/tools")) return new Response(JSON.stringify(tools));
+    if (url.includes("/api/dirs")) return new Response(JSON.stringify(dirs));
+    return new Response("[]");
+  });
+  render(<GridPage />);
+  await screen.findByTestId("term-1");
+  act(() => {
+    terminalOpenFile.get(1)!({ path: "a.txt", resolved: "/a/a.txt", kind: "text", size: 9, line: null });
+  });
+  const dialog = await screen.findByRole("dialog", { name: "/a/a.txt" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "/a/a.txt" })).not.toBeInTheDocument();
 });

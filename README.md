@@ -95,6 +95,7 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
   image-aware tools like Claude Code can read it even when the session is on
   another machine. Uploads live in `$MULTIMUX_DATA_DIR/uploads` and are
   deleted after 24 hours.
+- **File paths** printed in a tile (`src/app.ts:42`, `out/shot.png`) become links once the daemon confirms the file exists; click one to view the image or text (scrolled to the line). On a phone, open the **Text** view and tap the path there.
 - **Several daemons:** add them under Settings → Servers and click **Connect**.
 - **Install as an app** from Chrome; give each daemon its own label and accent
   colour under Settings → Appearance to tell them apart.

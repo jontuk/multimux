@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { del, dismissSession, getJSON, putJSON } from "../api";
+import { del, dismissSession, getJSON, putJSON, type FileTarget } from "../api";
 import { connectServer, listServers, localServer, removeServer, type Server } from "../servers";
 import {
   addTile,
@@ -27,6 +27,7 @@ import type { GitAdviceTarget } from "./gitAdvice";
 import GitAdviceDialog from "./GitAdviceDialog";
 import GitAdviceMark from "./GitAdviceMark";
 import PaneTextReader from "./PaneTextReader";
+import FileViewer from "../files/FileViewer";
 import { orderMobileSessions } from "./mobileModel";
 import type { Session, Tool } from "./types";
 import { gitStateTitles, sessionTitle, TrackingMarks } from "./SessionMetadata";
@@ -35,6 +36,8 @@ import DirFilterBar from "./DirFilterBar";
 import { cycleSolo, dirButtons, effectiveDirs, filterLayout, selectedDirs, setSelectedDirs } from "./dirFilter";
 import { endedTileKeys } from "./endedSessions";
 import { applyOverlay, orderOf, seedOverlay, setViewOverlay, swapOrder, viewOverlay, type Overlay } from "./viewLayout";
+
+type OpenFile = { server: Server; sessionId: number; file: FileTarget };
 
 type PaneTextTarget = {
   server: Server;
@@ -187,6 +190,7 @@ export default function GridPage({
   // explicitly after reconnect/remove changes the stored list.
   const [servers, setServers] = useState(() => listServers());
   const [paneTextTarget, setPaneTextTarget] = useState<PaneTextTarget | null>(null);
+  const [fileTarget, setFileTarget] = useState<OpenFile | null>(null);
   const [gitAdviceTarget, setGitAdviceTarget] = useState<GitAdviceTarget | null>(null);
 
   // Leaving for Settings and coming back no longer remounts this page, so what
@@ -207,6 +211,7 @@ export default function GridPage({
     if (active) setServers(listServers());
     else {
       setPaneTextTarget(null);
+      setFileTarget(null);
       setGitAdviceTarget(null);
     }
   }
@@ -539,7 +544,7 @@ export default function GridPage({
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (paneTextTarget || gitAdviceTarget) return;
+      if (paneTextTarget || gitAdviceTarget || fileTarget) return;
       if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
       let next: string | null;
       if (e.key === "ArrowRight") next = cycleSolo(activeSolo, dirs, 1);
@@ -553,7 +558,7 @@ export default function GridPage({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, activeSolo, dirs, gitAdviceTarget, paneTextTarget]);
+  }, [active, activeSolo, dirs, fileTarget, gitAdviceTarget, paneTextTarget]);
 
   // With a dir filter in effect a tile shows iff its session's directory is
   // in the selection, whatever the session's status — an ended session in a
@@ -941,6 +946,7 @@ export default function GridPage({
                       // The terminal only offers its dismiss once the daemon
                       // has said the session ended or has no row at all.
                       onClose={() => dismissTile(server, tile.sessionId, real)}
+                      onOpenFile={(file) => setFileTarget({ server, sessionId: tile.sessionId, file })}
                     />
                   </div>
                 )}
@@ -1093,6 +1099,14 @@ export default function GridPage({
           open
           onClose={() => setPaneTextTarget(null)}
           trigger={paneTextTarget.trigger}
+        />
+      )}
+      {fileTarget && (
+        <FileViewer
+          server={fileTarget.server}
+          sessionId={fileTarget.sessionId}
+          file={fileTarget.file}
+          onClose={() => setFileTarget(null)}
         />
       )}
     </div>
