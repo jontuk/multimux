@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/jontuk/multimux/internal/store"
 )
 
 // imageTypes maps a lower-cased file extension to the content type served for
@@ -125,4 +129,80 @@ func classifyFile(name string, head []byte) string {
 		return "binary"
 	}
 	return "text"
+}
+
+// maxStatPaths bounds one batch so a request cannot fan out into unbounded
+// filesystem work.
+const maxStatPaths = 32
+
+// fileBases lists the directories relative paths are tried against: the
+// pane's current directory first, then the session's launch directory. Tmux is
+// only asked for a running session, and a failure there is not an error: the
+// launch directory still resolves most paths.
+func (s *Server) fileBases(sess store.Session) []string {
+	if sess.Status != "running" {
+		return []string{sess.Dir}
+	}
+	cwd, err := s.cfg.PanePath.PaneCurrentPath(sess.TmuxName)
+	if err != nil {
+		slog.Debug("pane path unavailable", "session_id", sess.ID, "tmux_name", sess.TmuxName, "error", err)
+		return []string{sess.Dir}
+	}
+	return []string{cwd, sess.Dir}
+}
+
+type fileStat struct {
+	Path     string `json:"path"`
+	Resolved string `json:"resolved"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+}
+
+// statFile describes the regular file p names, or nil when there is none.
+func statFile(p string, bases []string) *fileStat {
+	resolved, ok := resolveFile(p, bases)
+	if !ok {
+		return nil
+	}
+	f, info, err := openRegular(resolved)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	head, err := readHead(f)
+	if err != nil {
+		return nil
+	}
+	return &fileStat{Path: p, Resolved: resolved, Kind: classifyFile(resolved, head), Size: info.Size()}
+}
+
+func (s *Server) handleFileStat(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id, err := pathID(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
+		return
+	}
+	sess, err := s.cfg.Store.GetSession(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load session"})
+		return
+	}
+	paths := r.URL.Query()["p"]
+	if len(paths) > maxStatPaths {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many paths"})
+		return
+	}
+	results := make([]*fileStat, len(paths))
+	if len(paths) > 0 {
+		bases := s.fileBases(sess)
+		for i, p := range paths {
+			results[i] = statFile(p, bases)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }

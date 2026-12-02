@@ -26,11 +26,17 @@ type PaneTextCapturer interface {
 	CapturePaneText(name string) (text []byte, width int, err error)
 }
 
+// PanePathReader reports the directory a session's active pane is in.
+type PanePathReader interface {
+	PaneCurrentPath(name string) (string, error)
+}
+
 type Config struct {
 	Store    *store.Store
 	Auth     *auth.Manager
 	Tmux     *tmuxmgr.Manager
 	PaneText PaneTextCapturer
+	PanePath PanePathReader
 	Arbiter  *tmuxmgr.Arbiter
 	WebFS    fs.FS
 	Origins  []string // this daemon's own origins (cookie-auth WS origin check)
@@ -84,6 +90,9 @@ func New(cfg Config) *Server {
 	if cfg.PaneText == nil {
 		cfg.PaneText = cfg.Tmux
 	}
+	if cfg.PanePath == nil {
+		cfg.PanePath = cfg.Tmux
+	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), hub: NewHub(), reconcileGrace: 10 * time.Second, gitCostFactor: 20}
 	s.routes()
 	return s
@@ -131,6 +140,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/sessions", s.handleListSessions)
 	s.mux.HandleFunc("POST /api/sessions", s.handleCreateSession)
 	s.mux.HandleFunc("GET /api/sessions/{id}/text", s.handleSessionText)
+	s.mux.HandleFunc("GET /api/sessions/{id}/files/stat", s.handleFileStat)
 	s.mux.HandleFunc("DELETE /api/sessions/{id}", s.handleKillSession)
 	s.mux.HandleFunc("POST /api/sessions/{id}/dismiss", s.handleDismissSession)
 	s.mux.HandleFunc("PUT /api/sessions/{id}/label", s.handleRenameSession)
