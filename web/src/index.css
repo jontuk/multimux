@@ -1824,6 +1824,92 @@ a {
   white-space: pre-wrap;
 }
 
+.file-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgb(0 0 0 / 72%);
+}
+
+.file-viewer-size {
+  flex: none;
+  color: var(--muted);
+  font: 0.75rem var(--mono);
+}
+
+.file-viewer-text {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.file-viewer-line {
+  min-height: 1.45em;
+  padding-left: 5.5ch;
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.45em;
+}
+
+.file-viewer-line::before {
+  content: attr(data-line);
+  position: absolute;
+  left: 0;
+  width: 4.5ch;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.file-viewer-line[aria-current="true"] {
+  background: rgb(255 210 80 / 18%);
+}
+
+.file-viewer-image {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.file-viewer-image button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.file-viewer-image button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.file-viewer-image img {
+  max-width: 100%;
+  max-height: calc(min(90vh, 64rem) - 6rem);
+  object-fit: contain;
+}
+
+.file-viewer-image.actual button {
+  display: block;
+  width: max-content;
+  cursor: zoom-out;
+}
+
+.file-viewer-image.actual img {
+  max-width: none;
+  max-height: none;
+}
+
 /* Keep in sync with MOBILE_VIEW_QUERY in src/useMediaQuery.ts. */
 @media (max-width: 560px), (pointer: coarse) and (hover: none) {
   body {
