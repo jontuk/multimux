@@ -134,7 +134,9 @@ test("svg: img shows the rasterized PNG, never the svg blob", async () => {
   view(target({ kind: "image", resolved: "/work/a.svg" }));
   const img = await screen.findByRole("img");
   expect(rasterizeSvg).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(rasterizeSvg).mock.calls[0][0]).toBeInstanceOf(Blob);
+  // The fetched bytes, by shape: Response.blob() returns Node's Blob, which is
+  // not an instance of jsdom's global Blob on every Node version.
+  expect(vi.mocked(rasterizeSvg).mock.calls[0][0]).toMatchObject({ size: 6, type: "image/svg+xml" });
   expect(createObjectURL).toHaveBeenCalledTimes(1);
   expect(createObjectURL).toHaveBeenCalledWith(png);
   expect(img).toHaveAttribute("src", "blob:test/1");
