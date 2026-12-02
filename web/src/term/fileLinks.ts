@@ -1,4 +1,7 @@
-import { urlSpans } from "./links";
+import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
+import type { FileTarget } from "../api";
+import type { StatLookup } from "../files/statCache";
+import { readBlock, urlSpans } from "./links";
 
 export type FileCandidate = { start: number; end: number; path: string; line: number | null; col: number | null };
 
@@ -41,4 +44,65 @@ export function extractFileCandidates(text: string): FileCandidate[] {
     out.push({ start, end, path, line, col });
   }
   return out;
+}
+
+// Underlines the candidates the daemon confirms exist. y is 1-based, as xterm
+// hands it to a link provider. dispose() drops a tooltip left on screen when
+// the terminal goes away mid-hover.
+export function fileLinkProvider(
+  term: Terminal,
+  lookup: StatLookup,
+  onOpen: (target: FileTarget) => void,
+): ILinkProvider & { dispose(): void } {
+  let tooltip: HTMLDivElement | null = null;
+  const hideTooltip = () => {
+    tooltip?.remove();
+    tooltip = null;
+  };
+  const showTooltip = (event: MouseEvent, resolved: string) => {
+    hideTooltip();
+    const tip = document.createElement("div");
+    tip.className = "file-link-tooltip";
+    tip.textContent = resolved;
+    tip.style.left = `${event.clientX + 12}px`;
+    tip.style.top = `${event.clientY + 16}px`;
+    document.body.appendChild(tip);
+    tooltip = tip;
+  };
+
+  return {
+    provideLinks(y, callback) {
+      const { text, map } = readBlock(term, y - 1);
+      const candidates = extractFileCandidates(text);
+      if (candidates.length === 0) {
+        callback(undefined);
+        return;
+      }
+      lookup([...new Set(candidates.map((c) => c.path))]).then(
+        (stats) => {
+          const links: ILink[] = [];
+          for (const c of candidates) {
+            const stat = stats.get(c.path);
+            const start = map[c.start];
+            const end = map[c.end - 1];
+            if (!stat || !start || !end) continue;
+            links.push({
+              text: text.slice(c.start, c.end),
+              range: {
+                start: { x: start.x + 1, y: start.y + 1 },
+                end: { x: end.x + 1, y: end.y + 1 },
+              },
+              activate: () => onOpen({ ...stat, line: c.line }),
+              hover: (event) => showTooltip(event, stat.resolved),
+              leave: hideTooltip,
+              dispose: hideTooltip,
+            });
+          }
+          callback(links.length > 0 ? links : undefined);
+        },
+        () => callback(undefined),
+      );
+    },
+    dispose: hideTooltip,
+  };
 }

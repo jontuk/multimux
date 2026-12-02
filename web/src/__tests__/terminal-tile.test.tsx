@@ -17,6 +17,7 @@ vi.mock("../term/touchScroll", () => ({
 
 const loadedAddons: unknown[] = [];
 const linkProviders: unknown[] = [];
+const linkProviderDisposals = vi.fn();
 let dataListener: ((data: string) => void) | null = null;
 const pasteCalls: string[] = [];
 const focusSpy = vi.fn();
@@ -87,7 +88,7 @@ vi.mock("@xterm/xterm", () => ({
     }
     registerLinkProvider(provider: unknown) {
       linkProviders.push(provider);
-      return { dispose() {} };
+      return { dispose: linkProviderDisposals };
     }
     write() {}
     dispose() {}
@@ -244,6 +245,7 @@ beforeEach(() => {
   FakeWebSocket.instances = [];
   FakeResizeObserver.instances = [];
   linkProviders.length = 0;
+  linkProviderDisposals.mockClear();
   webglMocks.instances.length = 0;
   webglMocks.unsupported = false;
   dataListener = null;
@@ -907,9 +909,11 @@ test("selection is copied to the clipboard once the drag settles", async () => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-test("registers the wrap-aware link provider on terminal mount", () => {
-  render(<TerminalTile server={server} sessionId={7} onClose={() => {}} />);
-  expect(linkProviders).toHaveLength(1);
+test("registers a file link provider alongside the url provider", () => {
+  const { unmount } = render(<TerminalTile server={server} sessionId={7} onClose={() => {}} />);
+  expect(linkProviders).toHaveLength(2);
+  unmount();
+  expect(linkProviderDisposals).toHaveBeenCalledTimes(2);
 });
 
 test("renders through WebGL, and asks for a new context when the browser takes its own", () => {

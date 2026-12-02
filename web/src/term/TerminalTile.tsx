@@ -5,12 +5,14 @@ import { FitAddon } from "@xterm/addon-fit";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
-import { apiFetch, errorText, wsURL } from "../api";
+import { apiFetch, errorText, statFiles, wsURL, type FileTarget } from "../api";
+import { createStatCache } from "../files/statCache";
 import type { Server } from "../servers";
 import type { Session } from "../grid/types";
 import { clientId } from "../clientId";
 import { encodeResize, parseServerText } from "./protocol";
 import { isReflowHeld, onReflowRelease } from "./reflowGate";
+import { fileLinkProvider } from "./fileLinks";
 import { wrapAwareLinkProvider } from "./links";
 import { installTouchScroll } from "./touchScroll";
 import { selectedText } from "./wrap";
@@ -42,6 +44,7 @@ type Props = {
   sizePolicy?: TerminalSizePolicy;
   controlsSlot?: HTMLElement | null;
   touchScrollback?: boolean;
+  onOpenFile?: (target: FileTarget) => void;
 };
 
 // Mirrors xterm.js's own isMac (common/Platform.ts) — it gates selection
@@ -128,7 +131,16 @@ async function classifyClose(server: Server, sessionId: number): Promise<"retry"
 }
 
 const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
-  { server, sessionId, onClose, autoFocus, sizePolicy = "follow-input", controlsSlot, touchScrollback = false },
+  {
+    server,
+    sessionId,
+    onClose,
+    autoFocus,
+    sizePolicy = "follow-input",
+    controlsSlot,
+    touchScrollback = false,
+    onOpenFile,
+  },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -170,6 +182,11 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
   useEffect(() => {
     serverRef.current = server;
   });
+  // Read through a ref so a new callback identity never remounts the terminal.
+  const onOpenFileRef = useRef(onOpenFile);
+  useEffect(() => {
+    onOpenFileRef.current = onOpenFile;
+  });
 
   useEffect(() => {
     const term = new Terminal({
@@ -186,6 +203,13 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     // Our own provider, not WebLinksAddon: it joins rows the way tmux wraps
     // them, which the addon can't see (see wrap.ts).
     const linkProvider = term.registerLinkProvider(wrapAwareLinkProvider(term));
+    // Paths the daemon confirms exist, resolved against the pane's directory.
+    const fileLinks = fileLinkProvider(
+      term,
+      createStatCache((p) => statFiles(serverRef.current, sessionId, p)),
+      (target) => onOpenFileRef.current?.(target),
+    );
+    const fileLinkRegistration = term.registerLinkProvider(fileLinks);
     term.open(containerRef.current!);
 
     // The WebGL renderer, held only while this tile has a box. A tile the dir
@@ -632,6 +656,8 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       if (copyTimeoutId) clearTimeout(copyTimeoutId);
       selectionSub.dispose();
       linkProvider?.dispose();
+      fileLinkRegistration.dispose();
+      fileLinks.dispose();
       captureContainer.removeEventListener("copy", copyCapture, true);
       captureContainer.removeEventListener("focusin", claimOnFocus);
       captureContainer.removeEventListener("focusout", forgetClaim);

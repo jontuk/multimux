@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { extractFileCandidates } from "../term/fileLinks";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ILink } from "@xterm/xterm";
+import type { FileStat } from "../api";
+import { extractFileCandidates, fileLinkProvider } from "../term/fileLinks";
 import { readBlock } from "../term/links";
 import { fakeTerminal } from "./helpers/fakeTerm";
 
@@ -42,5 +44,57 @@ describe("extractFileCandidates", () => {
     expect(got).toHaveLength(1);
     expect(got[0].path).toBe("src/very/long/path/file.ts");
     expect(got[0].line).toBe(3);
+  });
+});
+
+describe("fileLinkProvider", () => {
+  const stat: FileStat = { path: "src/a.ts", resolved: "/home/me/proj/src/a.ts", kind: "text", size: 10 };
+  const term = () => fakeTerminal(40, ["see src/a.ts:3 and b.md"]);
+  const provide = (lookup: Parameters<typeof fileLinkProvider>[1], onOpen = vi.fn()) =>
+    new Promise<ILink[] | undefined>((resolve) => {
+      fileLinkProvider(term(), lookup, onOpen).provideLinks(1, resolve);
+    });
+  const okLookup = async () =>
+    new Map<string, FileStat | null>([
+      ["src/a.ts", stat],
+      ["b.md", null],
+    ]);
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("links only candidates the daemon confirmed", async () => {
+    const links = await provide(okLookup);
+    expect(links).toHaveLength(1);
+    expect(links![0].text).toBe("src/a.ts:3");
+    expect(links![0].range).toEqual({ start: { x: 5, y: 1 }, end: { x: 14, y: 1 } });
+  });
+
+  it("activate opens with line", async () => {
+    const onOpen = vi.fn();
+    const links = await provide(okLookup, onOpen);
+    links![0].activate(new MouseEvent("click"), links![0].text);
+    expect(onOpen).toHaveBeenCalledWith({ ...stat, line: 3 });
+  });
+
+  it("hover shows the resolved path, leave removes it", async () => {
+    const links = await provide(okLookup);
+    links![0].hover!(new MouseEvent("mousemove", { clientX: 10, clientY: 20 }), links![0].text);
+    const tip = document.body.querySelector(".file-link-tooltip");
+    expect(tip?.textContent).toBe(stat.resolved);
+    links![0].leave!(new MouseEvent("mouseleave"), links![0].text);
+    expect(document.body.querySelector(".file-link-tooltip")).toBeNull();
+  });
+
+  it("dispose removes a lingering tooltip", async () => {
+    const links = await provide(okLookup);
+    links![0].hover!(new MouseEvent("mousemove"), links![0].text);
+    links![0].dispose!();
+    expect(document.body.querySelector(".file-link-tooltip")).toBeNull();
+  });
+
+  it("no links when lookup rejects", async () => {
+    expect(await provide(() => Promise.reject(new Error("down")))).toBeUndefined();
   });
 });
