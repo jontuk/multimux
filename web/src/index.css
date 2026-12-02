@@ -1848,41 +1848,13 @@ a {
   font: 0.75rem var(--mono);
 }
 
+/* Hosts the CodeMirror view, which brings its own scroller and colours. */
 .file-viewer-text {
-  white-space: pre;
-  overflow-wrap: normal;
-}
-
-.file-viewer-block {
-  display: flex;
-  content-visibility: auto;
-}
-
-.file-viewer-block::before {
-  content: attr(data-gutter);
-  flex: none;
-  width: var(--gutter, 1ch);
-  margin-right: 1.5ch;
-  color: var(--muted);
-  text-align: right;
-  user-select: none;
-  white-space: pre;
-}
-
-.file-viewer-block pre {
   flex: 1 1 auto;
   min-width: 0;
-  margin: 0;
-  font: inherit;
-  white-space: pre;
-}
-
-.file-viewer-current {
-  display: inline-block;
-  min-width: 100%;
-  min-height: 1.45em;
-  vertical-align: top;
-  background: rgb(255 210 80 / 18%);
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
 }
 
 .file-viewer-image {

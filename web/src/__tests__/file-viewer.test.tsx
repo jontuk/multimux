@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { language } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
 import { vi } from "vitest";
 import type { FileTarget } from "../api";
 import FileViewer from "../files/FileViewer";
@@ -15,13 +17,10 @@ function target(over: Partial<FileTarget> = {}): FileTarget {
   return { path: "x.txt", resolved: "/work/x.txt", kind: "text", size: 7, line: null, ...over };
 }
 
-let scrollIntoView: ReturnType<typeof vi.fn>;
 let createObjectURL: ReturnType<typeof vi.fn>;
 let revokeObjectURL: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  scrollIntoView = vi.fn();
-  Element.prototype.scrollIntoView = scrollIntoView as unknown as typeof Element.prototype.scrollIntoView;
   let n = 0;
   createObjectURL = vi.fn(() => `blob:test/${++n}`);
   revokeObjectURL = vi.fn();
@@ -50,49 +49,35 @@ function view(file: FileTarget, onClose = vi.fn()) {
   return { onClose, ...render(<FileViewer server={local} sessionId={7} file={file} onClose={onClose} />) };
 }
 
-test("text: lines shown, line 3 marked and scrolled, numbers not in text", async () => {
+function codeView(): EditorView {
+  return EditorView.findFromDOM(screen.getByTestId("file-text"))!;
+}
+
+test("text: lines shown, line 3 marked with the caret on it, numbers not in text", async () => {
   serve("a\nb\nc\nd");
   view(target({ line: 3 }));
   const text = await screen.findByTestId("file-text");
-  expect(text.textContent).toBe("a\nb\nc\nd");
+  const cm = codeView();
+  expect(cm.state.doc.toString()).toBe("a\nb\nc\nd");
   const current = text.querySelector('[aria-current="true"]');
-  expect(current).toHaveTextContent("c");
+  expect(current).toHaveTextContent(/^c$/);
   expect(current).toHaveAttribute("data-line", "3");
-  expect(scrollIntoView).toHaveBeenCalledTimes(1);
-  expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+  expect(cm.state.selection.main.head).toBe(cm.state.doc.line(3).from);
+  // Line numbers live in the gutter, outside the selectable content.
+  expect(text.querySelector(".cm-content")!.textContent).toBe("abcd");
+  expect(text.querySelector(".cm-gutters")).toHaveTextContent("1234");
 });
 
-function numberedLines(n: number): string[] {
-  return Array.from({ length: n }, (_, i) => `l${i + 1}`);
-}
-
-test("text: block boundaries add no newline and line numbers stay out of the text", async () => {
-  const lines = numberedLines(1030);
+test("text: the code view is read-only and keeps a long file whole", async () => {
+  const lines = Array.from({ length: 1030 }, (_, i) => `l${i + 1}`);
   serve(lines.join("\n") + "\n");
-  view(target({ line: null, size: 5000 }));
-  const text = await screen.findByTestId("file-text");
-  const blocks = text.querySelectorAll(".file-viewer-block");
-  expect(blocks).toHaveLength(3);
-  // The browser adds the newline between blocks when copying, so a block must
-  // not end with one of its own.
-  const parts = [...blocks].map((b) => b.querySelector("pre")!.textContent!);
-  expect(parts.some((p) => p.endsWith("\n"))).toBe(false);
-  expect(parts.join("\n")).toBe(lines.join("\n"));
-  expect(blocks[1].getAttribute("data-gutter")!.split("\n")[0]).toBe("513");
-  expect(text.textContent).not.toMatch(/\d\n\d|^\d/);
-});
-
-test("text: highlight works for a line in a later block", async () => {
-  const lines = numberedLines(1030);
-  serve(lines.join("\n"));
   view(target({ line: 1025, size: 5000 }));
-  const text = await screen.findByTestId("file-text");
-  const current = text.querySelector('[aria-current="true"]');
-  expect(current).toHaveTextContent(/^l1025$/);
-  expect(current).toHaveAttribute("data-line", "1025");
-  const parts = [...text.querySelectorAll(".file-viewer-block pre")].map((p) => p.textContent);
-  expect(parts.join("\n")).toBe(lines.join("\n"));
-  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  await screen.findByTestId("file-text");
+  const cm = codeView();
+  // The final newline is the file's terminator, not an extra empty line.
+  expect(cm.state.doc.toString()).toBe(lines.join("\n"));
+  expect(cm.state.readOnly).toBe(true);
+  expect(cm.state.selection.main.head).toBe(cm.state.doc.line(1025).from);
 });
 
 test.each([0, 99])("text: out-of-range line %i highlights nothing", async (line) => {
@@ -100,7 +85,39 @@ test.each([0, 99])("text: out-of-range line %i highlights nothing", async (line)
   view(target({ line }));
   const text = await screen.findByTestId("file-text");
   expect(text.querySelector("[aria-current]")).toBeNull();
-  expect(scrollIntoView).not.toHaveBeenCalled();
+  expect(codeView().state.selection.main.head).toBe(0);
+});
+
+test("text: the language comes from the file name", async () => {
+  serve("const x: number = 1;");
+  view(target({ resolved: "/work/a.ts", size: 20 }));
+  await screen.findByTestId("file-text");
+  await waitFor(() => expect(codeView().state.facet(language)?.name).toBe("typescript"));
+});
+
+test("text: an unknown extension stays plain text", async () => {
+  serve("hello");
+  view(target({ resolved: "/work/notes.zzz", size: 5 }));
+  await screen.findByTestId("file-text");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(codeView().state.facet(language)).toBeNull();
+});
+
+test("text: Escape closes the search panel first, then the viewer", async () => {
+  serve("alpha\nbeta");
+  const { onClose } = view(target());
+  await screen.findByTestId("file-text");
+  const cm = codeView();
+  cm.focus();
+  fireEvent.keyDown(cm.contentDOM, { key: "f", code: "KeyF", keyCode: 70, ctrlKey: true });
+  const field = await screen.findByRole("textbox", { name: /find/i });
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape", keyCode: 27 });
+  expect(screen.queryByRole("textbox", { name: /find/i })).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  // A selection (left by a search, say) does not take an Escape of its own.
+  cm.dispatch({ selection: { anchor: 0, head: 5 } });
+  fireEvent.keyDown(cm.contentDOM, { key: "Escape", code: "Escape", keyCode: 27 });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test("text: empty file says Empty file", async () => {

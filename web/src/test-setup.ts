@@ -43,3 +43,20 @@ if (!HTMLElement.prototype.releasePointerCapture) {
     value: () => {},
   });
 }
+
+// jsdom has no layout, and its Range lacks the rect methods CodeMirror measures
+// text with. Empty rects are enough: there is nothing to lay out.
+if (!Range.prototype.getClientRects) {
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    writable: true,
+    value: () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }),
+  });
+}
+if (!Range.prototype.getBoundingClientRect) {
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    writable: true,
+    value: () => new DOMRect(),
+  });
+}
