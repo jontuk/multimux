@@ -447,6 +447,27 @@ func TestFileContentMissing(t *testing.T) {
 	if w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("unknown session: %d %v", w.Code, w.Header())
 	}
+	if got := w.Header().Get("Content-Disposition"); got != "attachment" {
+		t.Errorf("error Content-Disposition = %q", got)
+	}
+}
+
+func TestFileDeviceIsNotRegular(t *testing.T) {
+	if _, err := os.Stat("/dev/null"); err != nil {
+		t.Skip("no /dev/null")
+	}
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	w := do(t, s, "GET", statURL(sess.ID, "/dev/null"), token)
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"results":[null]}` {
+		t.Errorf("stat /dev/null = %d %s", w.Code, w.Body)
+	}
+	if w := do(t, s, "GET", contentURL(sess.ID, "/dev/null"), token); w.Code != 404 {
+		t.Errorf("content /dev/null = %d", w.Code)
+	}
+	if _, _, err := openRegular("/dev/null"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("openRegular(/dev/null) = %v", err)
+	}
 }
 
 func TestCORSExposesFileHeaders(t *testing.T) {

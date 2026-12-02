@@ -81,7 +81,14 @@ func resolveFile(p string, bases []string) (string, bool) {
 // for a special one in between. Anything that is not a regular file is
 // reported as fs.ErrNotExist.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// Device nodes are refused before opening: even a non-blocking open of a
+	// tty or tape can have side effects.
+	if pre, err := os.Stat(path); err != nil {
+		return nil, nil, err
+	} else if !pre.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%s: not a regular file: %w", path, fs.ErrNotExist)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -227,6 +234,8 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	// Error responses carry it too; the success path adds the filename.
+	h.Set("Content-Disposition", "attachment")
 	sess, ok := s.fileSession(w, r)
 	if !ok {
 		return
