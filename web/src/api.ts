@@ -92,6 +92,37 @@ export async function getPaneText(
   return { text: await res.text(), cols: Number.isInteger(cols) && cols > 0 ? cols : null };
 }
 
+export type FileKind = "image" | "text" | "binary";
+export type FileStat = { path: string; resolved: string; kind: FileKind; size: number };
+export type FileTarget = FileStat & { line: number | null };
+
+// results[i] answers paths[i]; null means the daemon found no such file.
+export async function statFiles(
+  server: Server,
+  sessionId: number,
+  paths: string[],
+  init: RequestInit = {},
+): Promise<(FileStat | null)[]> {
+  const path = `/api/sessions/${sessionId}/files/stat?${paths.map((p) => `p=${encodeURIComponent(p)}`).join("&")}`;
+  const res = await apiFetch(server, path, init);
+  if (!res.ok) throw await failed(path, res);
+  return ((await res.json()) as { results: (FileStat | null)[] }).results;
+}
+
+// Fetch by resolved path, so what opens is what the hover showed even if the
+// pane has cd'd since.
+export async function getFileBlob(
+  server: Server,
+  sessionId: number,
+  resolved: string,
+  init: RequestInit = {},
+): Promise<Blob> {
+  const path = `/api/sessions/${sessionId}/files/content?p=${encodeURIComponent(resolved)}`;
+  const res = await apiFetch(server, path, init);
+  if (!res.ok) throw await failed(path, res);
+  return await res.blob();
+}
+
 export async function postJSON<T>(server: Server, path: string, body?: unknown): Promise<T> {
   const res = await apiFetch(server, path, {
     method: "POST",
