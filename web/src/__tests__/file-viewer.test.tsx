@@ -40,6 +40,12 @@ function serve(body: BodyInit | null, init?: ResponseInit) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, init));
 }
 
+// Bytes plus a Content-Type, not a Blob: jsdom's Blob has no stream(), and
+// Node 22's Response calls stream() on anything Blob-like it is handed.
+function serveBytes(text: string, type = "application/octet-stream") {
+  return serve(text, { headers: { "Content-Type": type } });
+}
+
 function view(file: FileTarget, onClose = vi.fn()) {
   return { onClose, ...render(<FileViewer server={local} sessionId={7} file={file} onClose={onClose} />) };
 }
@@ -104,7 +110,7 @@ test("text: empty file says Empty file", async () => {
 });
 
 test("image: blob shown in img, URL revoked on close", async () => {
-  serve(new Blob(["png"], { type: "image/png" }));
+  serveBytes("png", "image/png");
   const { unmount } = view(target({ kind: "image", resolved: "/work/a.png" }));
   const img = await screen.findByRole("img");
   expect(img).toHaveAttribute("src", "blob:test/1");
@@ -113,7 +119,7 @@ test("image: blob shown in img, URL revoked on close", async () => {
 });
 
 test("image: clicking toggles 1:1", async () => {
-  serve(new Blob(["png"], { type: "image/png" }));
+  serveBytes("png", "image/png");
   view(target({ kind: "image", resolved: "/work/a.png" }));
   const toggle = await screen.findByRole("button", { name: /actual size|fit/i });
   expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -122,9 +128,8 @@ test("image: clicking toggles 1:1", async () => {
 });
 
 test("svg: img shows the rasterized PNG, never the svg blob", async () => {
-  const svg = new Blob(["<svg/>"], { type: "image/svg+xml" });
   const png = new Blob(["png"], { type: "image/png" });
-  serve(svg);
+  serveBytes("<svg/>", "image/svg+xml");
   vi.mocked(rasterizeSvg).mockResolvedValue(png);
   view(target({ kind: "image", resolved: "/work/a.svg" }));
   const img = await screen.findByRole("img");
@@ -136,7 +141,7 @@ test("svg: img shows the rasterized PNG, never the svg blob", async () => {
 });
 
 test("svg: failed rasterization keeps Download enabled", async () => {
-  serve(new Blob(["<svg/>"], { type: "image/svg+xml" }));
+  serveBytes("<svg/>", "image/svg+xml");
   vi.mocked(rasterizeSvg).mockRejectedValue(new Error("bad svg"));
   view(target({ kind: "image", resolved: "/work/a.svg" }));
   expect(await screen.findByText("bad svg")).toBeInTheDocument();
@@ -153,7 +158,7 @@ test("header: one byte is singular and the filename has its own element", async 
 });
 
 test("binary: shows size and Download", async () => {
-  serve(new Blob(["xx"]));
+  serveBytes("xx");
   view(target({ kind: "binary", size: 1234 }));
   expect(await screen.findByText("Binary file, 1,234 bytes")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
@@ -179,7 +184,7 @@ test("other errors use errorText", async () => {
 });
 
 test("download blob is application/octet-stream", async () => {
-  serve(new Blob(["<svg/>"], { type: "image/svg+xml" }));
+  serveBytes("<svg/>", "image/svg+xml");
   vi.mocked(rasterizeSvg).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   const clicked: HTMLAnchorElement[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
