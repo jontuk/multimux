@@ -1736,6 +1736,7 @@ a {
 }
 
 .pane-text-header h1 {
+  display: flex;
   min-width: 0;
   margin: 0;
   overflow: hidden;
@@ -1743,6 +1744,18 @@ a {
   font: 600 0.95rem var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The directory gives way first so the filename stays readable. */
+.file-viewer-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-viewer-base {
+  flex: none;
 }
 
 .pane-text-actions {
@@ -1761,6 +1774,7 @@ a {
   background: var(--bg);
   color: var(--ink);
   font: 0.8rem var(--mono);
+  white-space: nowrap;
 }
 
 .pane-text-actions button[aria-pressed="true"] {
@@ -1839,25 +1853,35 @@ a {
   overflow-wrap: normal;
 }
 
-.file-viewer-line {
-  min-height: 1.45em;
-  padding-left: 5.5ch;
-  position: relative;
+.file-viewer-block {
+  display: flex;
   content-visibility: auto;
-  contain-intrinsic-size: auto 1.45em;
 }
 
-.file-viewer-line::before {
-  content: attr(data-line);
-  position: absolute;
-  left: 0;
-  width: 4.5ch;
+.file-viewer-block::before {
+  content: attr(data-gutter);
+  flex: none;
+  width: var(--gutter, 1ch);
+  margin-right: 1.5ch;
   color: var(--muted);
   text-align: right;
   user-select: none;
+  white-space: pre;
 }
 
-.file-viewer-line[aria-current="true"] {
+.file-viewer-block pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  white-space: pre;
+}
+
+.file-viewer-current {
+  display: inline-block;
+  min-width: 100%;
+  min-height: 1.45em;
+  vertical-align: top;
   background: rgb(255 210 80 / 18%);
 }
 

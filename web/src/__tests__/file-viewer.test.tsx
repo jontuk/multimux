@@ -48,12 +48,45 @@ test("text: lines shown, line 3 marked and scrolled, numbers not in text", async
   serve("a\nb\nc\nd");
   view(target({ line: 3 }));
   const text = await screen.findByTestId("file-text");
-  expect(text.textContent).toBe("abcd");
+  expect(text.textContent).toBe("a\nb\nc\nd");
   const current = text.querySelector('[aria-current="true"]');
   expect(current).toHaveTextContent("c");
   expect(current).toHaveAttribute("data-line", "3");
   expect(scrollIntoView).toHaveBeenCalledTimes(1);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+});
+
+function numberedLines(n: number): string[] {
+  return Array.from({ length: n }, (_, i) => `l${i + 1}`);
+}
+
+test("text: block boundaries add no newline and line numbers stay out of the text", async () => {
+  const lines = numberedLines(1030);
+  serve(lines.join("\n") + "\n");
+  view(target({ line: null, size: 5000 }));
+  const text = await screen.findByTestId("file-text");
+  const blocks = text.querySelectorAll(".file-viewer-block");
+  expect(blocks).toHaveLength(3);
+  // The browser adds the newline between blocks when copying, so a block must
+  // not end with one of its own.
+  const parts = [...blocks].map((b) => b.querySelector("pre")!.textContent!);
+  expect(parts.some((p) => p.endsWith("\n"))).toBe(false);
+  expect(parts.join("\n")).toBe(lines.join("\n"));
+  expect(blocks[1].getAttribute("data-gutter")!.split("\n")[0]).toBe("513");
+  expect(text.textContent).not.toMatch(/\d\n\d|^\d/);
+});
+
+test("text: highlight works for a line in a later block", async () => {
+  const lines = numberedLines(1030);
+  serve(lines.join("\n"));
+  view(target({ line: 1025, size: 5000 }));
+  const text = await screen.findByTestId("file-text");
+  const current = text.querySelector('[aria-current="true"]');
+  expect(current).toHaveTextContent(/^l1025$/);
+  expect(current).toHaveAttribute("data-line", "1025");
+  const parts = [...text.querySelectorAll(".file-viewer-block pre")].map((p) => p.textContent);
+  expect(parts.join("\n")).toBe(lines.join("\n"));
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
 });
 
 test.each([0, 99])("text: out-of-range line %i highlights nothing", async (line) => {
@@ -100,6 +133,23 @@ test("svg: img shows the rasterized PNG, never the svg blob", async () => {
   expect(createObjectURL).toHaveBeenCalledTimes(1);
   expect(createObjectURL).toHaveBeenCalledWith(png);
   expect(img).toHaveAttribute("src", "blob:test/1");
+});
+
+test("svg: failed rasterization keeps Download enabled", async () => {
+  serve(new Blob(["<svg/>"], { type: "image/svg+xml" }));
+  vi.mocked(rasterizeSvg).mockRejectedValue(new Error("bad svg"));
+  view(target({ kind: "image", resolved: "/work/a.svg" }));
+  expect(await screen.findByText("bad svg")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+});
+
+test("header: one byte is singular and the filename has its own element", async () => {
+  serve("x");
+  view(target({ size: 1 }));
+  await screen.findByTestId("file-text");
+  expect(screen.getByText("1 byte")).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "/work/x.txt" })).toBeInTheDocument();
+  expect(document.querySelector(".file-viewer-base")).toHaveTextContent("x.txt");
 });
 
 test("binary: shows size and Download", async () => {
