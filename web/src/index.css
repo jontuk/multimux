@@ -1825,14 +1825,7 @@ a {
 }
 
 .file-viewer-backdrop {
-  position: fixed;
-  inset: 0;
   z-index: 1001;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-  background: rgb(0 0 0 / 72%);
 }
 
 .file-viewer-size {

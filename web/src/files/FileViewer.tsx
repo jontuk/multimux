@@ -145,7 +145,7 @@ export default function FileViewer({ server, sessionId, file, onClose }: Props) 
 
   const downloadable = body.type === "error" ? body.canDownload : body.type !== "loading";
   return (
-    <div className="file-viewer-backdrop">
+    <div className="pane-text-backdrop file-viewer-backdrop">
       <div
         ref={dialogRef}
         className="pane-text-reader file-viewer"
