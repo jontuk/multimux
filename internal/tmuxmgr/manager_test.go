@@ -108,6 +108,39 @@ func TestCapturePaneTextClassifiesMissingSessionAndServer(t *testing.T) {
 	}
 }
 
+func TestPaneCurrentPathAsksTmuxForExactPane(t *testing.T) {
+	m, logPath := fakeCaptureTmux(t, "printf '/work/app\\n'\n")
+	got, err := m.PaneCurrentPath("mm-7")
+	if err != nil || got != "/work/app" {
+		t.Fatalf("PaneCurrentPath = %q, %v", got, err)
+	}
+	args, _ := os.ReadFile(logPath)
+	want := "-u\n-L\nprivate-socket\ndisplay-message\n-p\n-t\n=mm-7:\n#{pane_current_path}\n"
+	if string(args) != want {
+		t.Fatalf("tmux args = %q, want %q", args, want)
+	}
+}
+
+func TestPaneCurrentPathClassifiesMissingSessionAndServer(t *testing.T) {
+	for _, stderr := range []string{"can't find session: mm-1", "no server running on /tmp/tmux.sock"} {
+		t.Run(stderr, func(t *testing.T) {
+			script := fmt.Sprintf("printf '%%s\\n' %q >&2\nexit 1\n", stderr)
+			m, _ := fakeCaptureTmux(t, script)
+			_, err := m.PaneCurrentPath("mm-1")
+			if !errors.Is(err, ErrSessionUnavailable) {
+				t.Fatalf("error = %v, want ErrSessionUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestPaneCurrentPathRejectsEmptyOutput(t *testing.T) {
+	m, _ := fakeCaptureTmux(t, "printf '\\n'\n")
+	if got, err := m.PaneCurrentPath("mm-1"); err == nil {
+		t.Fatalf("PaneCurrentPath = %q, nil; want error", got)
+	}
+}
+
 func TestCapturePaneTextFailureDoesNotExposeStdout(t *testing.T) {
 	m, _ := fakeCaptureTmux(t, "printf 'pane-secret'\nprintf 'permission denied' >&2\nexit 2\n")
 	_, _, err := m.CapturePaneText("mm-1")

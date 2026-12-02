@@ -238,6 +238,31 @@ func (m *Manager) CapturePaneText(name string) (text []byte, width int, err erro
 	return bytes.TrimSpace(rest), width, nil
 }
 
+// PaneCurrentPath returns the active pane's current working directory, as
+// tmux tracks it. Relative file paths typed into a tile resolve against it.
+// An empty answer is an error: there is no directory to resolve against.
+func (m *Manager) PaneCurrentPath(name string) (string, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("tmux", m.baseArgs("display-message", "-p", "-t", ExactTarget(name), "#{pane_current_path}")...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if sessionAbsent(msg) {
+			return "", fmt.Errorf("%w: %s", ErrSessionUnavailable, msg)
+		}
+		if msg != "" {
+			return "", fmt.Errorf("tmux display-message: %w: %s", err, msg)
+		}
+		return "", fmt.Errorf("tmux display-message: %w", err)
+	}
+	path := strings.TrimSpace(stdout.String())
+	if path == "" {
+		return "", errors.New("tmux display-message: empty pane_current_path")
+	}
+	return path, nil
+}
+
 // KillSession destroys the session. A session that is already gone — or a
 // tmux server that isn't running at all — counts as success: the goal is
 // absence. Any other error is a real failure the caller must handle.
