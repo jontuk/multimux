@@ -91,7 +91,7 @@ func TestSessionTextReportsPaneWidth(t *testing.T) {
 	if got := w.Header().Get("X-Pane-Width"); got != "132" {
 		t.Fatalf("X-Pane-Width = %q, want 132", got)
 	}
-	if got := w.Header().Get("Access-Control-Expose-Headers"); got != "X-Pane-Width" {
+	if got := w.Header().Get("Access-Control-Expose-Headers"); got != "X-Pane-Width, X-Resolved-Path, X-File-Kind" {
 		t.Fatalf("Access-Control-Expose-Headers = %q: a remote tile could not read the width", got)
 	}
 }

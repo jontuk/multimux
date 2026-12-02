@@ -141,6 +141,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/sessions", s.handleCreateSession)
 	s.mux.HandleFunc("GET /api/sessions/{id}/text", s.handleSessionText)
 	s.mux.HandleFunc("GET /api/sessions/{id}/files/stat", s.handleFileStat)
+	s.mux.HandleFunc("GET /api/sessions/{id}/files/content", s.handleFileContent)
 	s.mux.HandleFunc("DELETE /api/sessions/{id}", s.handleKillSession)
 	s.mux.HandleFunc("POST /api/sessions/{id}/dismiss", s.handleDismissSession)
 	s.mux.HandleFunc("PUT /api/sessions/{id}/label", s.handleRenameSession)
@@ -328,7 +329,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Pane-Width")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Pane-Width, X-Resolved-Path, X-File-Kind")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return

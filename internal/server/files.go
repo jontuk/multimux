@@ -7,7 +7,9 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,20 +178,30 @@ func statFile(p string, bases []string) *fileStat {
 	return &fileStat{Path: p, Resolved: resolved, Kind: classifyFile(resolved, head), Size: info.Size()}
 }
 
-func (s *Server) handleFileStat(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+// fileSession loads the session named by the request path, writing the error
+// response itself when there is none.
+func (s *Server) fileSession(w http.ResponseWriter, r *http.Request) (store.Session, bool) {
 	id, err := pathID(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
-		return
+		return store.Session{}, false
 	}
 	sess, err := s.cfg.Store.GetSession(id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
+		return store.Session{}, false
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load session"})
+		return store.Session{}, false
+	}
+	return sess, true
+}
+
+func (s *Server) handleFileStat(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	sess, ok := s.fileSession(w, r)
+	if !ok {
 		return
 	}
 	paths := r.URL.Query()["p"]
@@ -205,4 +217,68 @@ func (s *Server) handleFileStat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// handleFileContent serves a file's bytes for the viewer. The content is
+// untrusted and must never run on the daemon origin, so every response carries
+// nosniff, a sandboxing CSP and an attachment disposition, and is never cached.
+func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	sess, ok := s.fileSession(w, r)
+	if !ok {
+		return
+	}
+	p := r.URL.Query().Get("p")
+	if p == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing path"})
+		return
+	}
+	resolved, ok := resolveFile(p, s.fileBases(sess))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	f, info, err := openRegular(resolved)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	defer f.Close()
+	head, err := readHead(f)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read file"})
+		return
+	}
+	kind := classifyFile(resolved, head)
+	limit := int64(maxTextBytes)
+	ctype := "application/octet-stream"
+	switch kind {
+	case "image":
+		limit = maxUploadBytes
+		ctype = imageTypes[strings.ToLower(filepath.Ext(resolved))]
+	case "text":
+		ctype = "text/plain; charset=utf-8"
+	}
+	if info.Size() > limit {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "file too large", "size": info.Size()})
+		return
+	}
+	disp := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(resolved)})
+	if disp == "" {
+		disp = "attachment"
+	}
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Disposition", disp)
+	h.Set("X-Resolved-Path", url.PathEscape(resolved))
+	h.Set("X-File-Kind", kind)
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, io.LimitReader(f, limit)); err != nil {
+		slog.Debug("file content copy failed", "error", err)
+	}
 }

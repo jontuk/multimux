@@ -294,3 +294,168 @@ func TestFileStatRequiresAuth(t *testing.T) {
 		t.Fatalf("code = %d", w.Code)
 	}
 }
+
+func contentURL(id int64, p string) string {
+	return fmt.Sprintf("/api/sessions/%d/files/content?%s", id, url.Values{"p": {p}}.Encode())
+}
+
+func TestFileContentServesTextWithSafetyHeaders(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	path := filepath.Join(sess.Dir, "a.txt")
+	writeFile(t, path, "hello\n")
+	w := do(t, s, "GET", contentURL(sess.ID, "a.txt"), token)
+	if w.Code != 200 || w.Body.String() != "hello\n" {
+		t.Fatalf("got %d %q", w.Code, w.Body)
+	}
+	want := map[string]string{
+		"Content-Type":            "text/plain; charset=utf-8",
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "sandbox; default-src 'none'",
+		"Cache-Control":           "no-store",
+		"X-File-Kind":             "text",
+	}
+	for k, v := range want {
+		if got := w.Header().Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if got := w.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	if got, err := url.PathUnescape(w.Header().Get("X-Resolved-Path")); err != nil || got != path {
+		t.Errorf("X-Resolved-Path = %q (%v), want %q", got, err, path)
+	}
+}
+
+func TestFileContentImageAndSVGTypes(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	for name, ctype := range map[string]string{"x.png": "image/png", "x.svg": "image/svg+xml"} {
+		writeFile(t, filepath.Join(sess.Dir, name), "<svg/>")
+		w := do(t, s, "GET", contentURL(sess.ID, name), token)
+		if w.Code != 200 || w.Header().Get("Content-Type") != ctype || w.Header().Get("X-File-Kind") != "image" {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+		if !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") ||
+			w.Header().Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+			t.Errorf("%s: unsafe headers %v", name, w.Header())
+		}
+	}
+}
+
+func TestFileContentBinaryType(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	writeFile(t, filepath.Join(sess.Dir, "a.bin"), "a\x00b")
+	w := do(t, s, "GET", contentURL(sess.ID, "a.bin"), token)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("X-File-Kind") != "binary" {
+		t.Fatalf("%d %v", w.Code, w.Header())
+	}
+}
+
+func TestFileContentNonASCIIPath(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	path := filepath.Join(sess.Dir, "résumé.md")
+	writeFile(t, path, "hi")
+	w := do(t, s, "GET", contentURL(sess.ID, "résumé.md"), token)
+	if w.Code != 200 {
+		t.Fatalf("code = %d", w.Code)
+	}
+	rp := w.Header().Get("X-Resolved-Path")
+	for i := 0; i < len(rp); i++ {
+		if rp[i] >= 0x80 {
+			t.Fatalf("X-Resolved-Path has non-ASCII byte: %q", rp)
+		}
+	}
+	if got, _ := url.PathUnescape(rp); got != path {
+		t.Errorf("unescaped = %q, want %q", got, path)
+	}
+	if cd := w.Header().Get("Content-Disposition"); !strings.Contains(cd, "filename*=") {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+}
+
+func TestFileContentSizeCaps(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	mk := func(name string, size int64) {
+		p := filepath.Join(sess.Dir, name)
+		writeFile(t, p, "")
+		if err := os.Truncate(p, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("big.txt", 4<<20+1)
+	mk("ok.png", 4<<20+1)
+	mk("big.png", 32<<20+1)
+	w := do(t, s, "GET", contentURL(sess.ID, "big.txt"), token)
+	var body struct {
+		Error string `json:"error"`
+		Size  int64  `json:"size"`
+	}
+	if w.Code != 413 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Size != 4<<20+1 || body.Error != "file too large" {
+		t.Fatalf("big.txt: %d %s", w.Code, w.Body)
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("413 Cache-Control = %q", w.Header().Get("Cache-Control"))
+	}
+	if w := do(t, s, "GET", contentURL(sess.ID, "ok.png"), token); w.Code != 200 || w.Body.Len() != 4<<20+1 {
+		t.Fatalf("ok.png: %d len %d", w.Code, w.Body.Len())
+	}
+	if w := do(t, s, "GET", contentURL(sess.ID, "big.png"), token); w.Code != 413 {
+		t.Fatalf("big.png: %d", w.Code)
+	}
+}
+
+func TestFileContentRefusesFIFOAndDirectory(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	if err := os.Mkdir(filepath.Join(sess.Dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(sess.Dir, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, p := range []string{"sub", "pipe"} {
+			if w := do(t, s, "GET", contentURL(sess.ID, p), token); w.Code != 404 {
+				t.Errorf("%s: code = %d", p, w.Code)
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request blocked")
+	}
+}
+
+func TestFileContentMissing(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	if w := do(t, s, "GET", contentURL(sess.ID, "nope.txt"), token); w.Code != 404 {
+		t.Errorf("missing file: %d", w.Code)
+	}
+	if w := do(t, s, "GET", fmt.Sprintf("/api/sessions/%d/files/content", sess.ID), token); w.Code != 400 {
+		t.Errorf("no p: %d", w.Code)
+	}
+	w := do(t, s, "GET", contentURL(99999, "a.txt"), token)
+	if w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("unknown session: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestCORSExposesFileHeaders(t *testing.T) {
+	s, _, token := newFilesTestServer(t, &stubPanePath{})
+	w := do(t, s, "GET", "/api/sessions", token)
+	got := w.Header().Get("Access-Control-Expose-Headers")
+	for _, h := range []string{"X-Pane-Width", "X-Resolved-Path", "X-File-Kind"} {
+		if !strings.Contains(got, h) {
+			t.Errorf("Access-Control-Expose-Headers = %q, missing %s", got, h)
+		}
+	}
+}
