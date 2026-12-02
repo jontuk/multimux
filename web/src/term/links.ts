@@ -29,7 +29,7 @@ function isUrl(text: string): boolean {
 // The rows that row belongs to, as one string plus a buffer position per string
 // index. Positions are recorded cell by cell so wide and combining characters
 // map back correctly.
-function readBlock(term: Terminal, row: number): { text: string; map: Pos[] } {
+export function readBlock(term: Terminal, row: number): { text: string; map: Pos[] } {
   const buf = term.buffer.active;
   let top = row;
   let bottom = row;
@@ -53,20 +53,28 @@ function readBlock(term: Terminal, row: number): { text: string; map: Pos[] } {
   return { text, map };
 }
 
+// [start, endExclusive] of every url in text, by the same rules the link
+// provider uses. File candidates that overlap one are left to it.
+export function urlSpans(text: string): Array<[number, number]> {
+  const rex = new RegExp(urlRegex.source, (urlRegex.flags || "") + "g");
+  const spans: Array<[number, number]> = [];
+  let match: RegExpExecArray | null;
+  while ((match = rex.exec(text))) {
+    if (isUrl(match[0])) spans.push([match.index, match.index + match[0].length]);
+  }
+  return spans;
+}
+
 // y is 1-based, as xterm hands it to a link provider.
 export function computeLinks(term: Terminal, y: number, activate: (event: MouseEvent, uri: string) => void): ILink[] {
   const { text, map } = readBlock(term, y - 1);
-  const rex = new RegExp(urlRegex.source, (urlRegex.flags || "") + "g");
   const links: ILink[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = rex.exec(text))) {
-    const uri = match[0];
-    if (!isUrl(uri)) continue;
-    const start = map[match.index];
-    const end = map[match.index + uri.length - 1];
+  for (const [from, to] of urlSpans(text)) {
+    const start = map[from];
+    const end = map[to - 1];
     if (!start || !end) continue;
     links.push({
-      text: uri,
+      text: text.slice(from, to),
       range: {
         start: { x: start.x + 1, y: start.y + 1 },
         end: { x: end.x + 1, y: end.y + 1 },
