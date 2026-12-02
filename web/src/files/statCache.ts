@@ -39,6 +39,8 @@ export function createStatCache(
       const chunk = fresh.slice(i, i + STAT_BATCH);
       const request = fetchStats(chunk).then(
         (results) => {
+          // A malformed body counts as a failure: nothing cached, retried next time.
+          if (!Array.isArray(results)) return null;
           const at = now();
           chunk.forEach((p, j) => cache.set(p, { value: results[j] ?? null, at }));
           return results;

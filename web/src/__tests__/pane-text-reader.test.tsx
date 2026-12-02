@@ -253,3 +253,71 @@ test("Escape closes and Tab wraps inside the modal", async () => {
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
 });
+
+function routeFetch(text: string, stat: (paths: string[]) => (unknown | null)[]) {
+  const statUrls: string[] = [];
+  const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes("/files/stat")) {
+      statUrls.push(url);
+      const paths = new URL(url).searchParams.getAll("p");
+      return new Response(JSON.stringify({ results: stat(paths) }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/files/content")) return new Response("file body", { headers: { "X-File-Kind": "text" } });
+    return new Response(text);
+  });
+  return { mock, statUrls };
+}
+
+const aStat = (path: string) => ({ path, resolved: `/proj/${path}`, kind: "text", size: 9 });
+
+test("links only validated paths, text content unchanged", async () => {
+  const snapshot = "wrote src/a.ts:3 and b.md";
+  routeFetch(snapshot, (paths) => paths.map((p) => (p === "src/a.ts" ? aStat(p) : null)));
+  render(<Harness />);
+  await userEvent.click(screen.getByRole("button", { name: "Open pane text" }));
+  const content = await screen.findByTestId("pane-text-content");
+  const link = await within(content).findByRole("link", { name: "src/a.ts:3" });
+  expect(within(content).getAllByRole("link")).toHaveLength(1);
+  expect(link).toHaveClass("pane-text-file-link");
+  expect(content.textContent).toBe(snapshot);
+});
+
+test("asks about at most 256 unique paths, 32 per request", async () => {
+  const snapshot = Array.from({ length: 300 }, (_, i) => `f${i}.txt`).join("\n");
+  const { statUrls } = routeFetch(snapshot, (paths) => paths.map(() => null));
+  render(<Harness />);
+  await userEvent.click(screen.getByRole("button", { name: "Open pane text" }));
+  await waitFor(() => expect(statUrls).toHaveLength(8));
+  const asked = statUrls.flatMap((u) => new URL(u).searchParams.getAll("p"));
+  expect(asked).toHaveLength(256);
+  expect(asked).toContain("f299.txt");
+  expect(asked).not.toContain("f0.txt");
+});
+
+test("tapping a link stacks the viewer; Escape closes only the viewer", async () => {
+  routeFetch("see src/a.ts:3 now", (paths) => paths.map(aStat));
+  render(<Harness />);
+  await userEvent.click(screen.getByRole("button", { name: "Open pane text" }));
+  const link = await screen.findByRole("link", { name: "src/a.ts:3" });
+  await userEvent.click(link);
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+  expect(screen.getByRole("dialog", { name: "Pane text for #7 · claude" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "src/a.ts:3" })).toHaveFocus();
+});
+
+test("Copy all copies the same text with links present", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const snapshot = "see src/a.ts:3 now";
+  routeFetch(snapshot, (paths) => paths.map(aStat));
+  render(<Harness />);
+  await userEvent.click(screen.getByRole("button", { name: "Open pane text" }));
+  await screen.findByRole("link", { name: "src/a.ts:3" });
+  await userEvent.click(screen.getByRole("button", { name: "Copy all" }));
+  expect(writeText).toHaveBeenCalledWith(snapshot);
+});

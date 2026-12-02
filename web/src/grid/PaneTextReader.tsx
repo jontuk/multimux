@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { errorText, getPaneText } from "../api";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
+import { errorText, getPaneText, statFiles, type FileStat, type FileTarget } from "../api";
+import FileViewer from "../files/FileViewer";
+import { createStatCache } from "../files/statCache";
 import type { Server } from "../servers";
+import { extractFileCandidates, type FileCandidate } from "../term/fileLinks";
 import { unwrapText } from "../term/unwrap";
 import { trapTab } from "./focusTrap";
 
@@ -13,6 +26,22 @@ type Props = {
   trigger: HTMLElement | null;
 };
 
+export const READER_CANDIDATE_LIMIT = 256;
+
+// Unique paths ordered by last occurrence; newest output wins the cap.
+// eslint-disable-next-line react-refresh/only-export-components
+export function readerCandidatePaths(candidates: FileCandidate[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const path = candidates[i].path;
+    if (seen.has(path)) continue;
+    seen.add(path);
+    out.push(path);
+  }
+  return out.slice(0, READER_CANDIDATE_LIMIT).reverse();
+}
+
 export default function PaneTextReader({ server, sessionId, title, open, onClose, trigger }: Props) {
   const [snapshot, setSnapshot] = useState<string | null>(null);
   const [cols, setCols] = useState<number | null>(null);
@@ -20,6 +49,8 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
   const [requestError, setRequestError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const [stats, setStats] = useState<Map<string, FileStat>>(() => new Map());
+  const [viewing, setViewing] = useState<FileTarget | null>(null);
   const [scrollGeneration, setScrollGeneration] = useState(0);
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -73,6 +104,59 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
   const unwrapped = useMemo(() => (snapshot === null ? null : unwrapText(snapshot, cols)), [snapshot, cols]);
   const shown = showRaw ? snapshot : unwrapped;
 
+  const lookup = useMemo(
+    () => createStatCache((paths) => statFiles(server, sessionId, paths)),
+    // A fresh cache for each time the reader opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [server, sessionId, open],
+  );
+  const candidates = useMemo(() => (shown ? extractFileCandidates(shown) : []), [shown]);
+
+  useEffect(() => {
+    if (candidates.length === 0) return;
+    let stale = false;
+    lookup(readerCandidatePaths(candidates)).then(
+      (found) => {
+        if (stale) return;
+        const next = new Map<string, FileStat>();
+        for (const [path, stat] of found) if (stat) next.set(path, stat);
+        setStats(next);
+      },
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [candidates, lookup]);
+
+  const content = useMemo(() => {
+    if (!shown) return shown;
+    const parts: (string | ReactElement)[] = [];
+    let at = 0;
+    for (const c of candidates) {
+      const stat = stats.get(c.path);
+      if (!stat || c.start < at) continue;
+      if (c.start > at) parts.push(shown.slice(at, c.start));
+      const text = shown.slice(c.start, c.end);
+      parts.push(
+        <a
+          key={c.start}
+          href="#"
+          className="pane-text-file-link"
+          onClick={(event) => {
+            event.preventDefault();
+            setViewing({ ...stat, line: c.line });
+          }}
+        >
+          {text}
+        </a>,
+      );
+      at = c.end;
+    }
+    if (at < shown.length) parts.push(shown.slice(at));
+    return parts;
+  }, [shown, candidates, stats]);
+
   useLayoutEffect(() => {
     if (scrollGeneration > 0 && contentRef.current) {
       contentRef.current.scrollTop = contentRef.current.scrollHeight;
@@ -108,6 +192,8 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
     setShowRaw(false);
     setRequestError("");
     setCopyStatus("");
+    setStats(new Map());
+    setViewing(null);
     onClose();
   }
 
@@ -115,68 +201,75 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
   const loading = snapshot === null && requestError === "";
   const initialFailure = snapshot === null && requestError !== "";
   return (
-    <div className="pane-text-backdrop">
-      <div
-        ref={dialogRef}
-        className="pane-text-reader"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={onKeyDown}
-      >
-        <header className="pane-text-header">
-          <h1 id={titleId}>Pane text for {title}</h1>
-          <div className="pane-text-actions">
-            <button type="button" onClick={() => void load()} disabled={refreshing}>
-              Refresh
-            </button>
-            <button
-              type="button"
-              aria-pressed={showRaw}
-              disabled={unwrapped === snapshot}
-              title="Show line breaks exactly as captured"
-              onClick={() => {
-                setShowRaw((value) => !value);
-                setCopyStatus("");
-              }}
-            >
-              Raw
-            </button>
-            <button type="button" onClick={() => void copyAll()} disabled={snapshot === null || snapshot.length === 0}>
-              Copy all
-            </button>
-            <button ref={closeRef} type="button" onClick={close}>
-              Close
-            </button>
-          </div>
-        </header>
-        <div className="pane-text-feedback" aria-live="polite">
-          {refreshing && <span>Refreshing…</span>}
-          {copyStatus && <span>{copyStatus}</span>}
-          {snapshot !== null && requestError && <span className="error">{requestError}</span>}
-        </div>
-        {loading ? (
-          <div className="pane-text-loading" role="status">
-            Loading pane text…
-          </div>
-        ) : initialFailure ? (
-          <div className="pane-text-initial-error">
-            <p className="error">{requestError}</p>
-            <div>
-              <button type="button" onClick={() => void load()}>
-                Retry
+    <>
+      <div className="pane-text-backdrop">
+        <div
+          ref={dialogRef}
+          className="pane-text-reader"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          onKeyDown={onKeyDown}
+        >
+          <header className="pane-text-header">
+            <h1 id={titleId}>Pane text for {title}</h1>
+            <div className="pane-text-actions">
+              <button type="button" onClick={() => void load()} disabled={refreshing}>
+                Refresh
               </button>
-              <button type="button" onClick={close}>
+              <button
+                type="button"
+                aria-pressed={showRaw}
+                disabled={unwrapped === snapshot}
+                title="Show line breaks exactly as captured"
+                onClick={() => {
+                  setShowRaw((value) => !value);
+                  setCopyStatus("");
+                }}
+              >
+                Raw
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyAll()}
+                disabled={snapshot === null || snapshot.length === 0}
+              >
+                Copy all
+              </button>
+              <button ref={closeRef} type="button" onClick={close}>
                 Close
               </button>
             </div>
+          </header>
+          <div className="pane-text-feedback" aria-live="polite">
+            {refreshing && <span>Refreshing…</span>}
+            {copyStatus && <span>{copyStatus}</span>}
+            {snapshot !== null && requestError && <span className="error">{requestError}</span>}
           </div>
-        ) : (
-          <pre ref={contentRef} className="pane-text-content" data-testid="pane-text-content" tabIndex={0}>
-            {shown}
-          </pre>
-        )}
+          {loading ? (
+            <div className="pane-text-loading" role="status">
+              Loading pane text…
+            </div>
+          ) : initialFailure ? (
+            <div className="pane-text-initial-error">
+              <p className="error">{requestError}</p>
+              <div>
+                <button type="button" onClick={() => void load()}>
+                  Retry
+                </button>
+                <button type="button" onClick={close}>
+                  Close
+                </button>
+              </div>
+            </div>
+          ) : (
+            <pre ref={contentRef} className="pane-text-content" data-testid="pane-text-content" tabIndex={0}>
+              {content}
+            </pre>
+          )}
+        </div>
       </div>
-    </div>
+      {viewing && <FileViewer server={server} sessionId={sessionId} file={viewing} onClose={() => setViewing(null)} />}
+    </>
   );
 }
