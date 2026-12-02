@@ -67,6 +67,14 @@ export function fileLinkProvider(
     tip.style.left = `${event.clientX + 12}px`;
     tip.style.top = `${event.clientY + 16}px`;
     document.body.appendChild(tip);
+    // Keep it on screen: flip above the pointer near the bottom, clamp at the right.
+    const rect = tip.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight) {
+      tip.style.top = `${Math.max(0, event.clientY - 8 - rect.height)}px`;
+    }
+    if (rect.right > window.innerWidth) {
+      tip.style.left = `${Math.max(0, window.innerWidth - rect.width)}px`;
+    }
     tooltip = tip;
   };
 
@@ -92,7 +100,11 @@ export function fileLinkProvider(
                 start: { x: start.x + 1, y: start.y + 1 },
                 end: { x: end.x + 1, y: end.y + 1 },
               },
-              activate: () => onOpen({ ...stat, line: c.line }),
+              // The viewer covers the terminal, so xterm never sends leave.
+              activate: () => {
+                hideTooltip();
+                onOpen({ ...stat, line: c.line });
+              },
               hover: (event) => showTooltip(event, stat.resolved),
               leave: hideTooltip,
               dispose: hideTooltip,

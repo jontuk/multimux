@@ -87,6 +87,38 @@ describe("fileLinkProvider", () => {
     expect(document.body.querySelector(".file-link-tooltip")).toBeNull();
   });
 
+  it("activate removes the tooltip before opening", async () => {
+    const onOpen = vi.fn(() => {
+      expect(document.body.querySelector(".file-link-tooltip")).toBeNull();
+    });
+    const links = await provide(okLookup, onOpen);
+    links![0].hover!(new MouseEvent("mousemove", { clientX: 10, clientY: 20 }), links![0].text);
+    expect(document.body.querySelector(".file-link-tooltip")).not.toBeNull();
+    links![0].activate(new MouseEvent("click"), links![0].text);
+    expect(onOpen).toHaveBeenCalled();
+    expect(document.body.querySelector(".file-link-tooltip")).toBeNull();
+  });
+
+  it("keeps the tooltip inside the viewport", async () => {
+    const links = await provide(okLookup);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 200,
+      height: 30,
+      top: 0,
+      left: 0,
+      right: window.innerWidth + 100,
+      bottom: window.innerHeight + 20,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    });
+    links![0].hover!(new MouseEvent("mousemove", { clientX: 900, clientY: 700 }), links![0].text);
+    const tip = document.body.querySelector<HTMLElement>(".file-link-tooltip")!;
+    expect(tip.style.top).toBe("662px");
+    expect(tip.style.left).toBe(`${window.innerWidth - 200}px`);
+    vi.restoreAllMocks();
+  });
+
   it("dispose removes a lingering tooltip", async () => {
     const links = await provide(okLookup);
     links![0].hover!(new MouseEvent("mousemove"), links![0].text);
