@@ -25,6 +25,9 @@ tmux sessions, so they survive disconnects, daemon restarts, and logout.
   colour-coding by working directory. A monorepo where `git status` is slow is
   checked less often rather than pinning a core, and its tile offers the git
   settings that make it fast again.
+- **Files and images** — file paths printed in a tile open in a built-in
+  viewer; images pasted or dropped onto a tile reach tools running on the
+  remote host.
 - **Mobile view** — one-session switcher for phones with swipe navigation, a
   compose box for dictation, and an Esc/Tab/Ctrl-C/arrow key row.
 
@@ -84,7 +87,9 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
   header to maximise, a title to rename, a boundary to reset sizes.
 - **−** removes a tile but leaves the session running; **✕** kills it.
 - **Directory filter** buttons solo one directory's sessions, each with its own
-  remembered layout (`Ctrl+Alt+←/→` to cycle, `Ctrl+Alt+0` for all).
+  remembered layout (`Ctrl+Alt+←/→` to cycle, `Ctrl+Alt+0` for all). A pill's
+  **+** shows another directory as well; its **×** closes that directory's
+  sessions.
 - **Selecting text** copies to the clipboard; hold **Shift** to send the drag to
   tmux. Copy-mode yanks reach the clipboard via OSC 52. Lines the terminal or a
   tool such as Claude Code wrapped are rejoined when copied. That is a guess, so
@@ -98,11 +103,13 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
 - **File paths** printed in a tile (`src/app.ts:42`, `out/shot.png`) become
   links once the daemon confirms the file exists; click one to view the image
   or text (syntax-highlighted, scrolled to the line; **Ctrl/Cmd+F** searches
-  it). On a phone, open the **Text** view and tap the path there.
+  it). The viewer can also copy the path or download the file; text is cut off
+  at 4 MiB. On a phone, open the **Text** view and tap the path there.
 - **Several daemons:** add them under Settings → Servers and click **Connect**.
 - **Install as an app** from Chrome; give each daemon its own label and accent
   colour under Settings → Appearance to tell them apart.
-- Screens **≤ 560px** wide get the mobile session switcher.
+- Screens **≤ 560px** wide get the mobile session switcher; its **✕** kills the
+  current session and always asks first.
 
 ## Commands
 
