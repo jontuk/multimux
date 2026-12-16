@@ -110,7 +110,7 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
   editor open. If the file changed on disk, compare your edits with that
   version, reload it, or explicitly overwrite it. **Esc** returns to viewing.
   Files with mixed line endings, multiple hard links or special permission
-  bits stay read-only. Saving replaces the file atomically, preserving Unix
+  bits stay read-only, as do files in a folder you can't write to. Saving replaces the file atomically, preserving Unix
   mode bits but not custom ACLs or extended attributes.
 - **Several daemons:** add them under Settings → Servers and click **Connect**.
 - **Install as an app** from Chrome; give each daemon its own label and accent

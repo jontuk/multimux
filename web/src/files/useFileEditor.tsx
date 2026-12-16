@@ -1,7 +1,7 @@
 import type { Text } from "@codemirror/state";
 import { useState } from "react";
-import { ApiError, errorText, getFileContent, saveFileContent, type FileContent } from "../api";
-import type { Server } from "../servers";
+import { ApiError, errorText, getFileContent, isUnauthorized, saveFileContent, type FileContent } from "../api";
+import { connectServer, currentServer, type Server } from "../servers";
 
 export type Editor = {
   focus(): void;
@@ -28,7 +28,7 @@ export async function readText({ blob, etag }: FileContent) {
 export type Snapshot = Awaited<ReturnType<typeof readText>>;
 
 async function loadConflict(server: Server, sessionId: number, path: string) {
-  const latest = await getFileContent(server, sessionId, path);
+  const latest = await getFileContent(currentServer(server), sessionId, path);
   if (!latest.etag || latest.kind === "binary" || latest.kind === "image") {
     throw new Error("The file on disk is no longer editable text.");
   }
@@ -46,6 +46,10 @@ export function useFileEditor(server: Server, sessionId: number, path: string) {
   const [conflict, setConflict] = useState<Snapshot | null>(null);
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState("");
+  // Signed out mid-edit: reloading would lose the draft, so a remote server
+  // is reconnected from here. Local sign-in is a cookie any other tab renews.
+  const [reconnecting, setReconnecting] = useState(false);
+  const [notice, setNotice] = useState("");
   const dirty = draft !== null && saved !== null && !draft.eq(saved.doc);
 
   function reset(reload: boolean) {
@@ -76,11 +80,13 @@ export function useFileEditor(server: Server, sessionId: number, path: string) {
     editor?.focus();
     setSaving(true);
     setError("");
+    setReconnecting(false);
+    setNotice("");
     try {
       // Keep the immutable snapshot sent with this request. Edits made while
       // the daemon is responding must remain in the editor and stay dirty.
       const text = saved.bom + draft.sliceString(0, draft.length, saved.eol);
-      const next = await saveFileContent(server, sessionId, path, etag, text);
+      const next = await saveFileContent(currentServer(server), sessionId, path, etag, text);
       setSaved({ ...saved, doc: draft, blob: new Blob([text]), etag: next });
       setHasSaved(true);
       setConflict(null);
@@ -94,12 +100,27 @@ export function useFileEditor(server: Server, sessionId: number, path: string) {
         } catch (readError) {
           setError(`File changed on disk. ${errorText(readError)}`);
         }
+      } else if (isUnauthorized(err)) {
+        setReconnecting(server.id !== "local");
+        setError(
+          server.id === "local"
+            ? "Signed out. Sign in again in another tab, then save."
+            : "This server needs reconnecting before you can save.",
+        );
       } else {
         setError(err instanceof ApiError && err.status === 413 ? "Text files cannot exceed 4 MiB." : errorText(err));
       }
     } finally {
       setSaving(false);
     }
+  }
+
+  function reconnect() {
+    connectServer(currentServer(server), () => {
+      setReconnecting(false);
+      setError("");
+      setNotice("Reconnected. Save again.");
+    });
   }
 
   const conflictBar = conflict && (
@@ -142,7 +163,19 @@ export function useFileEditor(server: Server, sessionId: number, path: string) {
           }
         : undefined,
     feedback: error ? (
-      <span className="error">{error}</span>
+      <span className="error">
+        {error}
+        {reconnecting && (
+          <>
+            {" "}
+            <button type="button" onClick={reconnect}>
+              Reconnect
+            </button>
+          </>
+        )}
+      </span>
+    ) : notice ? (
+      notice
     ) : saved?.mixed ? (
       "Read-only: mixed line endings."
     ) : undefined,

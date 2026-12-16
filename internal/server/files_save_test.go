@@ -272,3 +272,52 @@ func TestPutFileContentSymlink(t *testing.T) {
 		t.Fatalf("target: %q %v", b, err)
 	}
 }
+
+// A file the user can write but cannot replace must not be offered for editing:
+// the save needs to create and rename in its directory.
+func TestPutFileContentNeedsWritableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	dir := filepath.Join(sess.Dir, "locked")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "a.txt")
+	writeFile(t, path, "old")
+	u := contentURL(sess.ID, path)
+	tag := do(t, s, "GET", u, token).Header().Get("ETag")
+	if tag == "" {
+		t.Fatal("writable file has no edit tag")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if got := do(t, s, "GET", u, token); got.Code != 200 || got.Header().Get("ETag") != "" {
+		t.Fatalf("read-only directory: %d %v", got.Code, got.Header())
+	}
+	assertFileError(t, putFile(s, u, token, "new", tag), 422)
+	if b, err := os.ReadFile(path); err != nil || string(b) != "old" {
+		t.Fatalf("refused save changed file: %q %v", b, err)
+	}
+}
+
+func TestCanKeepGroup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may chown to any group")
+	}
+	dir, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !canKeepGroup(newFileGid(dir), dir) || !canKeepGroup(uint32(os.Getegid()), dir) {
+		t.Fatal("refused a group the replacement starts with or the process has")
+	}
+	const stranger = 1<<31 - 7
+	if canKeepGroup(stranger, dir) {
+		t.Fatal("accepted a group the process is not in")
+	}
+}

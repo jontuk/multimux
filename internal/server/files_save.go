@@ -11,9 +11,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 func validFileText(data []byte) bool {
@@ -35,6 +39,7 @@ var (
 	errNotText      = errors.New("only UTF-8 text files without NUL bytes can be edited")
 	errHardLinked   = errors.New("cannot replace a file with multiple hard links")
 	errFileMode     = errors.New("cannot replace a file with special permission bits")
+	errFileGroup    = errors.New("cannot keep the file's group")
 )
 
 // Atomic replacement needs directory write access but by itself would bypass
@@ -52,12 +57,56 @@ func checkReplaceable(info os.FileInfo) error {
 	return nil
 }
 
+// checkWritable refuses, before anyone starts editing, a save that could only
+// fail: access(2) honours ACLs and read-only mounts, the directory must allow
+// creating the temporary file and renaming it over target, and that file must
+// be able to take the original's group.
+func checkWritable(target string, info os.FileInfo) error {
+	if err := unix.Access(target, unix.W_OK); err != nil {
+		return err
+	}
+	dir := filepath.Dir(target)
+	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
+		return err
+	}
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !canKeepGroup(info.Sys().(*syscall.Stat_t).Gid, dirInfo) {
+		return errFileGroup
+	}
+	return nil
+}
+
+// newFileGid is the group a file created in dir starts with: the directory's
+// on macOS (BSD semantics) and under a setgid directory on Linux, otherwise
+// the process's effective group.
+func newFileGid(dir os.FileInfo) uint32 {
+	if runtime.GOOS == "darwin" || dir.Mode()&os.ModeSetgid != 0 {
+		return dir.Sys().(*syscall.Stat_t).Gid
+	}
+	return uint32(os.Getegid())
+}
+
+// canKeepGroup reports whether the replacement can end up with group gid:
+// either it starts with it, or chown(2) to it is allowed, which needs
+// membership. macOS may list only some groups here; missing one just keeps
+// that file read-only.
+func canKeepGroup(gid uint32, dir os.FileInfo) bool {
+	if newFileGid(dir) == gid || os.Geteuid() == 0 || int(gid) == os.Getegid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	return err == nil && slices.Contains(groups, int(gid))
+}
+
 func editableETag(path string, info os.FileInfo, data []byte) string {
 	if !validFileText(data) || checkReplaceable(info) != nil {
 		return ""
 	}
 	target, err := filepath.EvalSymlinks(path)
-	if err != nil || imageType(target) != "" {
+	if err != nil || imageType(target) != "" || checkWritable(target, info) != nil {
 		return ""
 	}
 	current, err := os.Lstat(target)
@@ -113,7 +162,7 @@ func (s *Server) handlePutFileContent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
 	case err == errFileTooLarge:
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
-	case err == errNotText, err == errHardLinked, err == errFileMode:
+	case err == errNotText, err == errHardLinked, err == errFileMode, err == errFileGroup:
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save file"})
@@ -135,6 +184,9 @@ func (s *Server) saveFile(path, match string, data []byte) (string, error) {
 	}
 	defer f.Close()
 	if err := checkReplaceable(info); err != nil {
+		return "", err
+	}
+	if err := checkWritable(target, info); err != nil {
 		return "", err
 	}
 	if imageType(path) != "" || imageType(target) != "" {
@@ -207,8 +259,15 @@ func writeReplacement(f *os.File, info os.FileInfo, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	if err := f.Chown(-1, int(info.Sys().(*syscall.Stat_t).Gid)); err != nil {
+	gid := info.Sys().(*syscall.Stat_t).Gid
+	tmp, err := f.Stat()
+	if err != nil {
 		return err
+	}
+	if tmp.Sys().(*syscall.Stat_t).Gid != gid {
+		if err := f.Chown(-1, int(gid)); err != nil {
+			return err
+		}
 	}
 	if err := f.Chmod(info.Mode().Perm()); err != nil {
 		return err

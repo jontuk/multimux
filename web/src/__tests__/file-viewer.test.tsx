@@ -291,6 +291,47 @@ test("reload discards only on confirmation, resets history, and adopts changed l
   expect(fetch.mock.calls[3][1]).toMatchObject({ body: "my new\r\n", headers: { "If-Match": '"v2"' } });
 });
 
+test("a signed-out save keeps the draft; a remote server reconnects and the next save uses the new token", async () => {
+  const remote: Server = { id: "box", origin: "https://box.test", name: "box", token: "old" };
+  localStorage.setItem("multimux.servers", JSON.stringify([remote]));
+  try {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(version("text"));
+    render(<FileViewer server={remote} sessionId={7} file={target()} onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const cm = codeView();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(saved());
+    insert(cm, "my ");
+    await userEvent.click(button("Save"));
+    expect(await screen.findByText(/needs reconnecting/)).toBeInTheDocument();
+    expect(cm.state.doc.toString()).toBe("my text");
+    const open = vi.spyOn(window, "open").mockReturnValue({ closed: false, close: vi.fn() } as unknown as Window);
+    await userEvent.click(button("Reconnect"));
+    expect(String(open.mock.calls[0][0])).toContain("https://box.test/#/connect");
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", { origin: "https://box.test", data: { type: "multimux-token", token: "fresh" } }),
+      );
+    });
+    expect(await screen.findByText("Reconnected. Save again.")).toBeInTheDocument();
+    await userEvent.click(button("Save"));
+    await screen.findByText("Saved");
+    expect(fetch.mock.calls[1][1]?.headers).toMatchObject({ Authorization: "Bearer old" });
+    expect(fetch.mock.calls[2][1]).toMatchObject({ body: "my text", headers: { Authorization: "Bearer fresh" } });
+  } finally {
+    localStorage.removeItem("multimux.servers");
+  }
+});
+
+test("a signed-out local save points at another tab rather than a reload", async () => {
+  const { cm, fetch } = await startEdit("text");
+  fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  insert(cm, "my ");
+  await userEvent.click(button("Save"));
+  expect(await screen.findByText(/Sign in again in another tab/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+  expect(button("Save")).toBeEnabled();
+});
+
 test("save failure leaves the draft available for retry, including saving zero bytes", async () => {
   const { cm, fetch } = await startEdit("clear me\n");
   fetch.mockResolvedValueOnce(new Response(null, { status: 413 })).mockResolvedValueOnce(saved());

@@ -87,6 +87,12 @@ export function listServers(): Server[] {
   ];
 }
 
+// The server as stored now. Something held for a while (an open editor) must
+// not keep sending a token that a reconnect has since replaced.
+export function currentServer(server: Server): Server {
+  return listServers().find((s) => s.id === server.id) ?? server;
+}
+
 // The stored entries listServers leaves out. They stay in storage, and
 // Settings lists them, so the user can see what was typed and remove it —
 // rather than a server they added vanishing without a word. No scheme is
