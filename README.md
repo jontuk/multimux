@@ -25,9 +25,9 @@ tmux sessions, so they survive disconnects, daemon restarts, and logout.
   colour-coding by working directory. A monorepo where `git status` is slow is
   checked less often rather than pinning a core, and its tile offers the git
   settings that make it fast again.
-- **Files and images** — file paths printed in a tile open in a built-in
-  viewer; images pasted or dropped onto a tile reach tools running on the
-  remote host.
+- **Files and images** — open paths printed in a tile to view images or edit
+  text files on that host. Images pasted or dropped onto a tile reach tools
+  running on the remote host.
 - **Mobile view** — one-session switcher for phones with swipe navigation, a
   compose box for dictation, and an Esc/Tab/Ctrl-C/arrow key row.
 
@@ -103,8 +103,15 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
 - **File paths** printed in a tile (`src/app.ts:42`, `out/shot.png`) become
   links once the daemon confirms the file exists; click one to view the image
   or text (syntax-highlighted, scrolled to the line; **Ctrl/Cmd+F** searches
-  it). The viewer can also copy the path or download the file; text is cut off
-  at 4 MiB. On a phone, open the **Text** view and tap the path there.
+  it). On a phone, open the **Text** view and tap the path there. You can also
+  copy the path or download the file.
+- **Edit** in the viewer lets you change a writable UTF-8 text file (up to
+  4 MiB). **Save** or **Ctrl/Cmd+S** writes to the tile's host and keeps the
+  editor open. If the file changed on disk, compare your edits with that
+  version, reload it, or explicitly overwrite it. **Esc** returns to viewing.
+  Files with mixed line endings, multiple hard links or special permission
+  bits stay read-only. Saving replaces the file atomically, preserving Unix
+  mode bits but not custom ACLs or extended attributes.
 - **Several daemons:** add them under Settings → Servers and click **Connect**.
 - **Install as an app** from Chrome; give each daemon its own label and accent
   colour under Settings → Appearance to tell them apart.

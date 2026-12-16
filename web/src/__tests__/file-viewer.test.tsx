@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { redo, undo, undoDepth } from "@codemirror/commands";
+import { getOriginalDoc } from "@codemirror/merge";
 import userEvent from "@testing-library/user-event";
 import { language } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
@@ -125,6 +127,192 @@ test("text: empty file says Empty file", async () => {
   view(target({ size: 0 }));
   expect(await screen.findByText("Empty file")).toBeInTheDocument();
 });
+
+function version(text: string, tag = "v1") {
+  return new Response(text, { headers: { ETag: `"${tag}"`, "X-File-Kind": "text" } });
+}
+
+function saved(tag = "v2") {
+  return new Response(null, { status: 204, headers: { ETag: `"${tag}"` } });
+}
+
+function button(name: string) {
+  return screen.getByRole("button", { name });
+}
+
+async function startEdit(text: string, file = target()) {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(version(text));
+  const mounted = view(file);
+  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const cm = codeView();
+  expect(cm.state.readOnly).toBe(false);
+  expect(cm.contentDOM).not.toHaveAttribute("inputmode", "none");
+  expect(button("Save")).toBeDisabled();
+  return { ...mounted, cm, fetch };
+}
+
+function insert(cm: EditorView, text: string) {
+  act(() => cm.dispatch({ changes: { from: cm.state.selection.main.head, insert: text } }));
+}
+
+test("editing keeps the selected line, supports undo, redo and replace, and Escape returns to viewing", async () => {
+  const { cm, onClose } = await startEdit("a\nb\nc\n", target({ line: 2 }));
+  expect(cm.state.selection.main.head).toBe(2);
+  expect(cm.contentDOM).toHaveFocus();
+  expect(undoDepth(cm.state)).toBe(0);
+  insert(cm, "x");
+  expect(cm.state.doc.toString()).toBe("a\nxb\nc\n");
+  expect(button("Save")).toBeEnabled();
+  act(() => {
+    undo(cm);
+  });
+  expect(button("Save")).toBeDisabled();
+  act(() => {
+    redo(cm);
+  });
+  expect(button("Save")).toBeEnabled();
+  await userEvent.click(button("Find"));
+  const replace = await screen.findByRole("textbox", { name: /replace/i });
+  fireEvent.keyDown(replace, { key: "Escape", code: "Escape", keyCode: 27 });
+  expect(cm.state.readOnly).toBe(false);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  await userEvent.click(button("Close"));
+  expect(onClose).not.toHaveBeenCalled();
+  await userEvent.click(button("Cancel"));
+  expect(cm.state.readOnly).toBe(false);
+  confirm.mockReturnValue(true);
+  fireEvent.keyDown(cm.contentDOM, { key: "Escape" });
+  expect(codeView()).toBe(cm);
+  expect(cm.state.readOnly).toBe(true);
+  expect(cm.state.doc.toString()).toBe("a\nb\nc");
+  expect(cm.contentDOM).toHaveAttribute("inputmode", "none");
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("saving preserves BOM and CRLF, stays in edit mode and updates the version, size and download", async () => {
+  const { fetch, cm } = await startEdit("\uFEFFa\r\nb\r\n");
+  fetch.mockResolvedValueOnce(saved()).mockResolvedValueOnce(saved("v3"));
+  insert(cm, "π");
+  expect(fireEvent.keyDown(cm.contentDOM, { key: "s", ctrlKey: true })).toBe(false);
+  await screen.findByText("Saved");
+  expect(fetch.mock.calls[1][1]).toMatchObject({
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "If-Match": '"v1"' },
+    body: "\uFEFFπa\r\nb\r\n",
+  });
+  expect(codeView()).toBe(cm);
+  expect(cm.state.readOnly).toBe(false);
+  act(() => {
+    undo(cm);
+  });
+  expect(fireEvent.keyDown(cm.contentDOM, { key: "s", metaKey: true })).toBe(false);
+  await screen.findByText("Done");
+  expect(fetch.mock.calls[2][1]).toMatchObject({ headers: { "If-Match": '"v2"' }, body: "\uFEFFa\r\nb\r\n" });
+  await userEvent.click(button("Done"));
+  expect(screen.getByText("9 bytes")).toBeInTheDocument();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await userEvent.click(button("Download"));
+  expect(createObjectURL.mock.calls[0][0]).toHaveProperty("size", 9);
+});
+
+test("edits during a save remain dirty, even for a previously empty file", async () => {
+  const { cm, fetch, onClose } = await startEdit("", target({ size: 0 }));
+  let finish!: (response: Response) => void;
+  fetch.mockReturnValueOnce(
+    new Promise<Response>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  insert(cm, "first");
+  await userEvent.click(button("Save"));
+  expect(fetch.mock.calls[1][1]?.body).toBe("first");
+  expect(button("Close")).toBeDisabled();
+  fireEvent.keyDown(cm.contentDOM, { key: "Escape" });
+  fireEvent.keyDown(cm.contentDOM, { key: "s", ctrlKey: true });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(onClose).not.toHaveBeenCalled();
+  insert(cm, "second");
+  await act(async () => finish(saved()));
+  expect(button("Save")).toBeEnabled();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await userEvent.click(button("Cancel"));
+  expect(cm.state.doc.toString()).toBe("first");
+});
+
+test("a conflict compares the draft with disk and requires a fresh version on every overwrite", async () => {
+  const { cm, fetch } = await startEdit("original");
+  fetch
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(version("theirs", "v2"))
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(version("newer", "v3"))
+    .mockResolvedValueOnce(saved("v4"));
+  insert(cm, "my ");
+  await userEvent.click(button("Save"));
+  await screen.findByText("File changed on disk.");
+  await userEvent.click(button("Compare changes"));
+  expect(getOriginalDoc(cm.state).toString()).toBe("theirs");
+  expect(cm.state.doc.toString()).toBe("my original");
+  fireEvent.keyDown(cm.contentDOM, { key: "s", metaKey: true });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await userEvent.click(button("Overwrite"));
+  expect(fetch.mock.calls[3][1]?.headers).toMatchObject({ "If-Match": '"v2"' });
+  await userEvent.click(await screen.findByText("Compare changes"));
+  expect(getOriginalDoc(cm.state).toString()).toBe("newer");
+  await userEvent.click(button("Overwrite"));
+  expect(fetch.mock.calls[5][1]).toMatchObject({ body: "my original", headers: { "If-Match": '"v3"' } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("Save")).toBeDisabled();
+});
+
+test("reload discards only on confirmation, resets history, and adopts changed line endings", async () => {
+  const { cm, fetch } = await startEdit("old\n");
+  fetch
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(version("new\r\n", "v2"))
+    .mockResolvedValueOnce(saved("v3"));
+  insert(cm, "my ");
+  await userEvent.click(button("Save"));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Disk format: UTF-8 · CRLF/);
+  await userEvent.click(button("Reload"));
+  expect(cm.state.doc.toString()).toBe("my old\n");
+  confirm.mockReturnValue(true);
+  await userEvent.click(button("Reload"));
+  expect(cm.state.doc.toString()).toBe("new\n");
+  expect(undoDepth(cm.state)).toBe(0);
+  expect(button("Save")).toBeDisabled();
+  insert(cm, "my ");
+  await userEvent.click(button("Save"));
+  expect(fetch.mock.calls[3][1]).toMatchObject({ body: "my new\r\n", headers: { "If-Match": '"v2"' } });
+});
+
+test("save failure leaves the draft available for retry, including saving zero bytes", async () => {
+  const { cm, fetch } = await startEdit("clear me\n");
+  fetch.mockResolvedValueOnce(new Response(null, { status: 413 })).mockResolvedValueOnce(saved());
+  act(() => cm.dispatch({ changes: { from: 0, to: cm.state.doc.length } }));
+  await userEvent.click(button("Save"));
+  expect(await screen.findByText(/cannot exceed 4 MiB/)).toBeInTheDocument();
+  expect(button("Save")).toBeEnabled();
+  await userEvent.click(button("Save"));
+  expect(fetch.mock.calls[2][1]).toMatchObject({ body: "", headers: { "If-Match": '"v1"' } });
+  await userEvent.click(button("Done"));
+  expect(screen.getByText("Empty file")).toBeInTheDocument();
+});
+
+test.each([new Response("legacy"), version("mixed\r\nendings\n")])(
+  "unversioned and mixed-ending files remain read-only",
+  async (response) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+    view(target());
+    await screen.findByTestId("file-text");
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  },
+);
 
 test("image: blob shown in img, URL revoked on close", async () => {
   serveBytes("png", "image/png");

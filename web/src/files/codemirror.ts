@@ -1,12 +1,21 @@
-import { defaultKeymap } from "@codemirror/commands";
-import { HighlightStyle, LanguageDescription, syntaxHighlighting, type LanguageSupport } from "@codemirror/language";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+  bracketMatching,
+  HighlightStyle,
+  indentOnInput,
+  LanguageDescription,
+  syntaxHighlighting,
+  type LanguageSupport,
+} from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import {
   Decoration,
   drawSelection,
   EditorView,
+  highlightActiveLine,
   highlightSpecialChars,
   keymap,
   lineNumbers,
@@ -54,7 +63,8 @@ const theme = EditorView.theme(
     ".cm-selectionMatch": { backgroundColor: "rgb(255 255 255 / 10%)" },
     ".cm-searchMatch": { backgroundColor: "rgb(255 180 84 / 25%)", outline: "1px solid rgb(255 180 84 / 50%)" },
     ".cm-searchMatch-selected": { backgroundColor: "rgb(255 180 84 / 55%)" },
-    ".file-viewer-current": { backgroundColor: "rgb(255 210 80 / 18%)" },
+    ".file-viewer-current, .cm-activeLine": { backgroundColor: "rgb(255 210 80 / 18%)" },
+    ".cm-matchingBracket": { outline: "1px solid var(--accent)" },
     ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--ink)" },
     ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
     ".cm-panel.cm-search": { fontFamily: "var(--mono)", padding: "0.4rem 0.8rem" },
@@ -84,14 +94,34 @@ function currentLine(state: EditorState, line: number): DecorationSet {
   return builder.finish();
 }
 
-/** Everything a read-only viewer needs, minus the language. */
-export function viewerExtensions(line: number, label: string): Extension[] {
+// Reconfigure the existing editor rather than rebuilding its DOM, syntax
+// tree, selection and scroll position on Edit or when comparing changes.
+export const mode = new Compartment();
+export const comparison = new Compartment();
+
+export function readOnly(line: number): Extension {
   return [
     EditorState.readOnly.of(true),
-    // Editable keeps the caret, keyboard navigation and Mod-F search working;
-    // inputmode=none stops a phone raising its keyboard on tap. tabindex puts
-    // the content in the dialog's focus trap.
-    EditorView.contentAttributes.of({ inputmode: "none", tabindex: "0", "aria-label": label }),
+    // Keep keyboard navigation and search, but don't raise the phone keyboard.
+    EditorView.contentAttributes.of({ inputmode: "none" }),
+    EditorView.decorations.of((view) => currentLine(view.state, line)),
+  ];
+}
+
+export const editable: Extension = [
+  history(),
+  closeBrackets(),
+  bracketMatching(),
+  indentOnInput(),
+  highlightActiveLine(),
+  keymap.of([...closeBracketsKeymap, ...historyKeymap]),
+];
+
+export function viewerExtensions(line: number, label: string): Extension[] {
+  return [
+    mode.of(readOnly(line)),
+    comparison.of([]),
+    EditorView.contentAttributes.of({ tabindex: "0", "aria-label": label, autocapitalize: "off", autocorrect: "off" }),
     lineNumbers(),
     highlightSpecialChars(),
     drawSelection(),
@@ -102,7 +132,6 @@ export function viewerExtensions(line: number, label: string): Extension[] {
     keymap.of([...searchKeymap, ...defaultKeymap.filter((binding) => binding.key !== "Escape")]),
     syntaxHighlighting(highlightStyle),
     theme,
-    EditorView.decorations.of((view) => currentLine(view.state, line)),
   ];
 }
 

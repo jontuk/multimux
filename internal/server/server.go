@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,9 @@ type Server struct {
 	// may declare it dead — creation inserts the row before the tmux session
 	// exists, and a reconcile tick in that window must not race it.
 	reconcileGrace time.Duration
+
+	// fileSaveMu serializes If-Match checks and replacements, even across sessions.
+	fileSaveMu sync.Mutex
 
 	// gitMu guards gitSeen, gitPaces and gitURLs.
 	gitMu sync.RWMutex
@@ -142,6 +146,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/sessions/{id}/text", s.handleSessionText)
 	s.mux.HandleFunc("GET /api/sessions/{id}/files/stat", s.handleFileStat)
 	s.mux.HandleFunc("GET /api/sessions/{id}/files/content", s.handleFileContent)
+	s.mux.HandleFunc("PUT /api/sessions/{id}/files/content", s.handlePutFileContent)
 	s.mux.HandleFunc("DELETE /api/sessions/{id}", s.handleKillSession)
 	s.mux.HandleFunc("POST /api/sessions/{id}/dismiss", s.handleDismissSession)
 	s.mux.HandleFunc("PUT /api/sessions/{id}/label", s.handleRenameSession)
@@ -187,7 +192,8 @@ func noStorePaneText(next http.Handler) http.Handler {
 // request body must be application/json, which a cross-origin caller cannot
 // send without a credentialed CORS request that ACAO:* already forbids. The
 // image upload route also takes raw image bodies, which are equally
-// non-safelisted (isUploadContentType).
+// non-safelisted (isUploadContentType). File saves accept text/plain only
+// on a PUT route: PUT itself requires a preflight, as does If-Match.
 // Explicit bearer tokens skip the origin check — the token is attached
 // deliberately, which is how cross-daemon calls work; auth then uses that
 // token, never the cookie (TokenFromRequest is explicit-first), mirroring
@@ -231,8 +237,12 @@ func (s *Server) csrfGate(next http.Handler) http.Handler {
 		}
 		if r.ContentLength != 0 { // includes -1 (unknown length): body may exist
 			ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if ct != "application/json" && !isUploadContentType(r.URL.Path, ct) {
-				writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "expected application/json"})
+			expected := "application/json"
+			if isFilePut(r) {
+				expected = "text/plain"
+			}
+			if ct != expected && !isUploadContentType(r.URL.Path, ct) {
+				writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "expected " + expected})
 				return
 			}
 		}
@@ -240,16 +250,26 @@ func (s *Server) csrfGate(next http.Handler) http.Handler {
 	})
 }
 
+func isFilePut(r *http.Request) bool {
+	if r.Method != http.MethodPut {
+		return false
+	}
+	matched, _ := path.Match("/api/sessions/*/files/content", r.URL.Path)
+	return matched
+}
+
 // limitBody caps request bodies so unauthenticated endpoints (the WebAuthn
-// ceremonies) cannot be fed unbounded JSON. Nothing in the API legitimately
-// approaches the cap — the largest payloads are attestations of a few KB —
-// except the authenticated image upload route (authGate runs first).
+// ceremonies) cannot be fed unbounded JSON. Only authenticated image uploads
+// and file saves need larger bodies (authGate runs first).
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			limit := int64(1 << 20)
-			if r.URL.Path == uploadsPath {
+			switch {
+			case r.URL.Path == uploadsPath:
 				limit = maxUploadBytes
+			case isFilePut(r):
+				limit = maxTextBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -327,9 +347,9 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Pane-Width, X-Resolved-Path, X-File-Kind")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Pane-Width, X-Resolved-Path, X-File-Kind, ETag")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return

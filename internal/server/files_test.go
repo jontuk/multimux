@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jontuk/multimux/internal/auth"
 	"github.com/jontuk/multimux/internal/store"
 )
 
@@ -337,6 +339,9 @@ func TestFileContentImageAndSVGTypes(t *testing.T) {
 		if w.Code != 200 || w.Header().Get("Content-Type") != ctype || w.Header().Get("X-File-Kind") != "image" {
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())
 		}
+		if tag := w.Header().Get("ETag"); tag != "" {
+			t.Errorf("image %s has edit tag %q", name, tag)
+		}
 		if !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") ||
 			w.Header().Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
 			t.Errorf("%s: unsafe headers %v", name, w.Header())
@@ -349,7 +354,7 @@ func TestFileContentBinaryType(t *testing.T) {
 	sess := runningSession(t, st)
 	writeFile(t, filepath.Join(sess.Dir, "a.bin"), "a\x00b")
 	w := do(t, s, "GET", contentURL(sess.ID, "a.bin"), token)
-	if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("X-File-Kind") != "binary" {
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("X-File-Kind") != "binary" || w.Header().Get("ETag") != "" {
 		t.Fatalf("%d %v", w.Code, w.Header())
 	}
 }
@@ -474,9 +479,41 @@ func TestCORSExposesFileHeaders(t *testing.T) {
 	s, _, token := newFilesTestServer(t, &stubPanePath{})
 	w := do(t, s, "GET", "/api/sessions", token)
 	got := w.Header().Get("Access-Control-Expose-Headers")
-	for _, h := range []string{"X-Pane-Width", "X-Resolved-Path", "X-File-Kind"} {
+	for _, h := range []string{"X-Pane-Width", "X-Resolved-Path", "X-File-Kind", "ETag"} {
 		if !strings.Contains(got, h) {
 			t.Errorf("Access-Control-Expose-Headers = %q, missing %s", got, h)
+		}
+	}
+}
+
+func TestPutFileContentAuth(t *testing.T) {
+	s, st, token := newFilesTestServer(t, &stubPanePath{})
+	sess := runningSession(t, st)
+	path := filepath.Join(sess.Dir, "a.txt")
+	writeFile(t, path, "original")
+	u := contentURL(sess.ID, path)
+	tag := do(t, s, "GET", u, token).Header().Get("ETag")
+	for _, tc := range []struct {
+		origin string
+		cookie bool
+		want   int
+	}{
+		{"", false, 401},
+		{"", true, 403},
+		{"https://otherhost:8686", true, 403},
+		{"https://localhost:8686", true, 204},
+	} {
+		r := httptest.NewRequest("PUT", u, strings.NewReader("saved"))
+		r.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		r.Header.Set("If-Match", tag)
+		r.Header.Set("Origin", tc.origin)
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("origin %q cookie %t: %d %s", tc.origin, tc.cookie, w.Code, w.Body)
 		}
 	}
 }

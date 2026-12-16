@@ -81,6 +81,10 @@ func resolveFile(p string, bases []string) (string, bool) {
 // for a special one in between. Anything that is not a regular file is
 // reported as fs.ErrNotExist.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
+	return openRegularFile(path, os.O_RDONLY)
+}
+
+func openRegularFile(path string, flags int) (*os.File, os.FileInfo, error) {
 	// Device nodes are refused before opening: even a non-blocking open of a
 	// tty or tape can have side effects.
 	if pre, err := os.Stat(path); err != nil {
@@ -88,7 +92,7 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	} else if !pre.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: not a regular file: %w", path, fs.ErrNotExist)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	f, err := os.OpenFile(path, flags|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,11 +118,15 @@ func readHead(f *os.File) ([]byte, error) {
 	return buf[:n], nil
 }
 
+func imageType(name string) string {
+	return imageTypes[strings.ToLower(filepath.Ext(name))]
+}
+
 // classifyFile returns "image", "text" or "binary" for a file called name
 // whose first bytes are head. A full-size head may end mid-rune, so up to
 // three bytes of an incomplete trailing rune are ignored.
 func classifyFile(name string, head []byte) string {
-	if _, ok := imageTypes[strings.ToLower(filepath.Ext(name))]; ok {
+	if imageType(name) != "" {
 		return "image"
 	}
 	if bytes.IndexByte(head, 0) >= 0 {
@@ -270,13 +278,30 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "image":
 		limit = maxUploadBytes
-		ctype = imageTypes[strings.ToLower(filepath.Ext(resolved))]
+		ctype = imageType(resolved)
 	case "text":
 		ctype = "text/plain; charset=utf-8"
 	}
 	if info.Size() > limit {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "file too large", "size": info.Size()})
 		return
+	}
+	body := io.LimitReader(f, limit)
+	if kind == "text" {
+		// Hash exactly the bytes served, even if the file changes mid-request.
+		data, err := io.ReadAll(io.LimitReader(f, limit+1))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read file"})
+			return
+		}
+		if int64(len(data)) > limit {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "file too large", "size": len(data)})
+			return
+		}
+		if tag := editableETag(resolved, info, data); tag != "" {
+			h.Set("ETag", tag)
+		}
+		body = bytes.NewReader(data)
 	}
 	disp := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(resolved)})
 	if disp == "" {
@@ -287,7 +312,7 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Resolved-Path", url.PathEscape(resolved))
 	h.Set("X-File-Kind", kind)
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, io.LimitReader(f, limit)); err != nil {
+	if _, err := io.Copy(w, body); err != nil {
 		slog.Debug("file content copy failed", "error", err)
 	}
 }

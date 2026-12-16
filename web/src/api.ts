@@ -109,18 +109,42 @@ export async function statFiles(
   return ((await res.json()) as { results: (FileStat | null)[] }).results;
 }
 
-// Fetch by resolved path, so what opens is what the hover showed even if the
-// pane has cd'd since.
-export async function getFileBlob(
+// Always read and write the resolved path, even if the pane has since cd'd.
+function filePath(sessionId: number, resolved: string): string {
+  return `/api/sessions/${sessionId}/files/content?p=${encodeURIComponent(resolved)}`;
+}
+
+export type FileContent = { blob: Blob; etag: string | null; kind: string | null };
+
+export async function getFileContent(
   server: Server,
   sessionId: number,
   resolved: string,
   init: RequestInit = {},
-): Promise<Blob> {
-  const path = `/api/sessions/${sessionId}/files/content?p=${encodeURIComponent(resolved)}`;
+): Promise<FileContent> {
+  const path = filePath(sessionId, resolved);
   const res = await apiFetch(server, path, init);
   if (!res.ok) throw await failed(path, res);
-  return await res.blob();
+  return { blob: await res.blob(), etag: res.headers.get("ETag"), kind: res.headers.get("X-File-Kind") };
+}
+
+export async function saveFileContent(
+  server: Server,
+  sessionId: number,
+  resolved: string,
+  etag: string,
+  text: string,
+): Promise<string> {
+  const path = filePath(sessionId, resolved);
+  const res = await apiFetch(server, path, {
+    method: "PUT",
+    headers: { "Content-Type": "text/plain; charset=utf-8", "If-Match": etag },
+    body: text,
+  });
+  if (!res.ok) throw await failed(path, res);
+  const next = res.headers.get("ETag");
+  if (!next) throw new Error("The daemon did not confirm the saved version.");
+  return next;
 }
 
 export async function postJSON<T>(server: Server, path: string, body?: unknown): Promise<T> {

@@ -299,8 +299,10 @@ func TestStaticSPAFallback(t *testing.T) {
 
 func TestCORSPreflight(t *testing.T) {
 	s, _, _ := newTestServer(t, true)
-	r := httptest.NewRequest("OPTIONS", "/api/tools", nil)
+	r := httptest.NewRequest("OPTIONS", "/api/sessions/1/files/content", nil)
 	r.Header.Set("Origin", "https://otherhost:8686")
+	r.Header.Set("Access-Control-Request-Method", "PUT")
+	r.Header.Set("Access-Control-Request-Headers", "authorization, if-match")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" {
@@ -308,6 +310,10 @@ func TestCORSPreflight(t *testing.T) {
 	}
 	if w.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatal("must never allow credentials cross-origin")
+	}
+	if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "If-Match") ||
+		!strings.Contains(w.Header().Get("Access-Control-Allow-Methods"), "PUT") {
+		t.Fatalf("file save preflight: %v", w.Header())
 	}
 }
 
@@ -361,6 +367,10 @@ func TestCSRFGate(t *testing.T) {
 			r.Header.Set("Origin", ownOrigin)
 			r.Header.Set("Content-Type", "text/plain")
 		}, "POST", "/api/tools", toolBody, 415},
+		{"text/plain rejected on other PUT routes", func(r *http.Request, _, bearer string) {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+			r.Header.Set("Content-Type", "text/plain")
+		}, "PUT", "/api/sessions/1/label", "label", 415},
 		{"cookie POST no content type rejected", func(r *http.Request, cookie, _ string) {
 			r.AddCookie(&http.Cookie{Name: auth.CookieName, Value: cookie})
 			r.Header.Set("Origin", ownOrigin)

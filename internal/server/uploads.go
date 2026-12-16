@@ -22,7 +22,7 @@ import (
 const (
 	uploadsPath = "/api/uploads"
 	// maxUploadBytes fits a full-resolution Retina screenshot PNG with room
-	// to spare. Only this route gets more than limitBody's 1 MiB.
+	// to spare.
 	maxUploadBytes = 32 << 20
 	// uploadTTL is how long a pasted image stays on disk. Long enough for the
 	// program it was pasted into to read it; the sweep makes it disappear

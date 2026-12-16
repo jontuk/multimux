@@ -1842,10 +1842,46 @@ a {
   z-index: 1001;
 }
 
-.file-viewer-size {
+.file-viewer-size,
+.file-editor-status,
+.file-editor-footer {
   flex: none;
   color: var(--muted);
   font: 0.75rem var(--mono);
+}
+
+.file-editor-status {
+  color: var(--accent);
+}
+
+.pane-text-actions .file-editor-save:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.file-editor-footer,
+.file-conflict {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.file-editor-footer span:first-child {
+  margin-right: auto;
+}
+
+.file-conflict {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: var(--accent);
+  font: 0.8rem var(--mono);
+}
+
+.file-viewer .pane-text-feedback:empty {
+  display: none;
 }
 
 /* Hosts the CodeMirror view, which brings its own scroller and colours. */
@@ -1949,6 +1985,32 @@ a {
   .app.grid-route .pane-text-actions button {
     flex: 1 1 0;
     min-height: 2.75rem;
+  }
+
+  .app.grid-route .file-viewer .pane-text-actions button {
+    padding-inline: 0.3rem;
+    flex: 1 1 auto;
+  }
+
+  .app.grid-route .file-viewer .pane-text-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .app.grid-route .file-viewer .pane-text-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
+  .file-editor-footer {
+    gap: 0.5rem;
+    font-size: 0.7rem;
+  }
+
+  /* Avoid Safari zooming the page as the editor gets focus. */
+  .file-viewer-text .cm-content[contenteditable="true"]:not([inputmode="none"]) {
+    font-size: 16px;
   }
 
   .app.grid-route .pane-text-content {
