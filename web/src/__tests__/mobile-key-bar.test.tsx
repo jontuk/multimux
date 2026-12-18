@@ -113,14 +113,49 @@ test("dragging across the pad reverses direction and suppresses tap and repeat",
   const now = Date.now();
   move(97, now);
   expect(input).not.toHaveBeenCalled();
-  move(73, now + 200);
-  move(100, now + 216);
+  move(57, now + 200);
+  move(84, now + 216);
   expect(input.mock.calls).toEqual([["\x1b[D".repeat(3)], ["\x1b[C".repeat(9)]]);
   input.mockClear();
   vi.advanceTimersByTime(1000);
   fireEvent.pointerUp(button, pointer);
   fireEvent.click(button, { detail: 1 });
   expect(input).not.toHaveBeenCalled();
+});
+
+test("a tap that rolls sideways still sends the arrow that was tapped", () => {
+  const { input, button, pointer } = press("Left");
+  fireEvent.pointerMove(button, { ...pointer, clientX: 110 });
+  fireEvent.pointerUp(button, { ...pointer, clientX: 110 });
+  expect(input.mock.calls).toEqual([["\x1b[D"]]);
+});
+
+test("a held arrow keeps repeating through thumb drift until a deliberate slide", () => {
+  const { input, button, pointer } = press("Left");
+  vi.advanceTimersByTime(350);
+  input.mockClear();
+  fireEvent.pointerMove(button, { ...pointer, clientX: 120 });
+  vi.advanceTimersByTime(500);
+  expect(input).toHaveBeenCalled();
+  expect(input.mock.calls.flat().join("").replaceAll("\x1b[D", "")).toBe("");
+  input.mockClear();
+  fireEvent.pointerMove(button, { ...pointer, clientX: 145 });
+  vi.advanceTimersByTime(500);
+  expect(input).toHaveBeenCalled();
+  expect(input.mock.calls.flat().join("").replaceAll("\x1b[C", "")).toBe("");
+});
+
+test("releasing after an early repeat timer still sends the tap", () => {
+  const { input, button, pointer } = press("Left");
+  const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 299);
+  try {
+    vi.advanceTimersByTime(300);
+    expect(input).not.toHaveBeenCalled();
+    fireEvent.pointerUp(button, pointer);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(input.mock.calls).toEqual([["\x1b[D"]]);
 });
 
 test("interrupt requires a continuous 400ms hold and fires only once", () => {

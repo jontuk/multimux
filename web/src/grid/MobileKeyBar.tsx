@@ -6,6 +6,10 @@ const RIGHT = "\x1b[C";
 const INTERRUPT = "\x03";
 const HOLD_MS = 400;
 const STEP_PX = 9;
+// Starting a slide takes more travel than one step, so a thumb that rolls
+// during a tap or drifts during a hold doesn't turn into a cursor move.
+const DRAG_START_PX = 16;
+const REPEAT_DRAG_START_PX = 32;
 
 type Press = {
   id: number | "keyboard";
@@ -78,9 +82,10 @@ export default function MobileKeyBar({ terminalRef }: { terminalRef: RefObject<T
     // long hold. Limit catch-up after a stalled frame to two steps.
     let next = 300;
     function repeat() {
-      press.mode = "repeating";
       const elapsed = performance.now() - started;
       if (elapsed >= next) {
+        // Only once a key is due: until then a release still counts as a tap.
+        press.mode = "repeating";
         const rate = elapsed >= 2000 ? 30 : elapsed >= 1000 ? 15 : 8;
         const interval = 1000 / rate;
         const count = Math.min(2, 1 + Math.floor((elapsed - next) / interval));
@@ -95,7 +100,7 @@ export default function MobileKeyBar({ terminalRef }: { terminalRef: RefObject<T
   function move(event: PointerEvent<HTMLButtonElement>) {
     const press = active.current;
     if (!press || press.id !== event.pointerId) return;
-    const dx = event.clientX - press.x;
+    let dx = event.clientX - press.x;
     const dy = event.clientY - press.y;
     if (press.input !== LEFT && press.input !== RIGHT) {
       if (Math.hypot(dx, dy) >= 12) cancel();
@@ -104,9 +109,12 @@ export default function MobileKeyBar({ terminalRef }: { terminalRef: RefObject<T
 
     if (press.mode !== "dragging") {
       if (Math.abs(dy) >= 16 && Math.abs(dy) > Math.abs(dx)) return cancel();
-      if (Math.abs(dx) < STEP_PX) return;
+      const threshold = press.mode === "repeating" ? REPEAT_DRAG_START_PX : DRAG_START_PX;
+      if (Math.abs(dx) < threshold) return;
       clearTimers(press);
       press.mode = "dragging";
+      // Count only the travel past the threshold, so the cursor doesn't jump.
+      dx -= Math.sign(dx) * threshold;
     }
 
     // Keep fractional steps for slow edits. A quick swipe covers up to
