@@ -875,7 +875,7 @@ test("ignores vertical-dominant, short, cancelled, non-primary, and mismatched-p
   expect(screen.queryByTestId("term-2")).not.toBeInTheDocument();
 });
 
-test("changing selection unmounts the former terminal", () => {
+test("changing selection unmounts the former terminal and cancels a pending interrupt", () => {
   render(
     <MobileSessionView
       servers={[local]}
@@ -886,7 +886,15 @@ test("changing selection unmounts the former terminal", () => {
     />,
   );
 
-  swipe(document.querySelector<HTMLElement>(".mobile-session-header")!, { toX: 52 });
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Ctrl-C" }), { pointerId: 8 });
+    swipe(document.querySelector<HTMLElement>(".mobile-session-header")!, { toX: 52 });
+    vi.advanceTimersByTime(500);
+    expect(terminalCalls).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 
   expect(unmounted).toHaveBeenCalledWith(1);
   expect(screen.queryByTestId("term-1")).not.toBeInTheDocument();

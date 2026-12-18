@@ -324,7 +324,7 @@ export default function MobileSessionView({
             />
             <MobileCompose key={`compose:${selected.key}`} terminalRef={terminalRef} controlsSlot={controlsSlot} />
             <MobileFontSizeControl controlsSlot={controlsSlot} value={fontSize} onChange={changeFontSize} />
-            <MobileKeyBar terminalRef={terminalRef} />
+            <MobileKeyBar key={selected.key} terminalRef={terminalRef} />
           </div>
         )}
       </div>

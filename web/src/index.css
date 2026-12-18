@@ -2375,7 +2375,7 @@ a {
   .app.grid-route .mobile-terminal:focus-within > .mobile-key-bar {
     display: grid;
     flex: none;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 2.5fr) minmax(0, 1.2fr);
     gap: 0.2rem;
     padding: 0.35rem calc(0.5rem + env(safe-area-inset-right)) 0.35rem calc(0.5rem + env(safe-area-inset-left));
     border-top: 1px solid var(--border);
@@ -2394,7 +2394,71 @@ a {
     font-family: var(--mono);
     font-size: 0.7rem;
     text-overflow: clip;
-    touch-action: manipulation;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .app.grid-route .mobile-key-bar button[aria-label] {
+    font-size: 1rem;
+  }
+
+  .app.grid-route .mobile-key-bar button.interrupt {
+    color: var(--error);
+    font-size: 0.8rem;
+    position: relative;
+  }
+
+  .interrupt small {
+    display: block;
+  }
+
+  .interrupt[data-holding="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: currentColor;
+    transform-origin: left;
+    animation: interrupt-hold linear forwards;
+    animation-duration: inherit;
+  }
+
+  @keyframes interrupt-hold {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+
+  .cursor-pad {
+    display: flex;
+    position: relative;
+  }
+
+  .cursor-pad::after {
+    content: "";
+    position: absolute;
+    inset: 35% 43%;
+    background: repeating-linear-gradient(90deg, var(--muted) 0 1px, transparent 1px 4px);
+    pointer-events: none;
+  }
+
+  .app.grid-route .cursor-pad button {
+    flex: 1;
+    padding-right: 10%;
+    border-right: none;
+    border-radius: 4px 0 0 4px;
+  }
+
+  .app.grid-route .cursor-pad button + button {
+    padding: 0.25rem 0 0.25rem 10%;
+    border-left: none;
+    border-right: 1px solid var(--border);
+    border-radius: 0 4px 4px 0;
   }
 
   .app.grid-route .mobile-key-bar button:focus-visible {

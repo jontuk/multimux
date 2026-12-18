@@ -117,6 +117,10 @@ If the hostname set changes, the CA is regenerated and must be re-trusted.
   colour under Settings → Appearance to tell them apart.
 - Screens **≤ 560px** wide get the mobile session switcher; its **✕** kills the
   current session and always asks first.
+- On mobile, tap an arrow for one step or hold it to repeat with increasing
+  speed. Slide across **← →** to move the cursor in either direction. Slide
+  slowly for fine adjustments or quickly to cover more text. Hold **^C** for
+  400 ms to send Ctrl-C.
 
 ## Commands
 

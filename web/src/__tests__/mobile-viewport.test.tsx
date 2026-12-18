@@ -90,12 +90,14 @@ test("the essential key bar consumes space only while the mobile terminal contai
   expect(hiddenKeyBar).toMatch(/display:\s*none/);
   expect(focusedKeyBar).toMatch(/display:\s*grid/);
   expect(focusedKeyBar).toMatch(/flex:\s*none/);
-  expect(focusedKeyBar).toMatch(/grid-template-columns:\s*repeat\(8,\s*minmax\(0,\s*1fr\)\)/);
+  expect(focusedKeyBar).toMatch(
+    /grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\) minmax\(0, 2\.5fr\) minmax\(0, 1\.2fr\)/,
+  );
   expect(focusedKeyBar).toMatch(/safe-area-inset-left/);
   expect(focusedKeyBar).toMatch(/safe-area-inset-right/);
   expect(keyButton).toMatch(/min-height:\s*2\.75rem/);
   expect(keyButton).toMatch(/min-width:\s*0/);
-  expect(keyButton).toMatch(/touch-action:\s*manipulation/);
+  expect(keyButton).toMatch(/touch-action:\s*none/);
 });
 
 test("native touch panning is disabled only for an opted-in terminal host", () => {
