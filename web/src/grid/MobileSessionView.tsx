@@ -10,6 +10,7 @@ import type { GitAdviceTarget } from "./gitAdvice";
 import GitAdviceDialog from "./GitAdviceDialog";
 import GitAdviceMark from "./GitAdviceMark";
 import PaneTextReader from "./PaneTextReader";
+import RefreshTerminalButton from "./RefreshTerminalButton";
 import FileViewer from "../files/FileViewer";
 import { dirTintStyle } from "./dirColor";
 import { readMobileFontSize, writeMobileFontSize, type MobileFontSize as MobileFontSizeValue } from "./mobileFontSize";
@@ -48,7 +49,9 @@ export default function MobileSessionView({
   accentColor?: string;
 }) {
   const [selection, setSelection] = useState<MobileSelection>({ key: null, index: 0 });
+  const [fitSlot, setFitSlot] = useState<HTMLElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLElement | null>(null);
+  const [terminalVersion, setTerminalVersion] = useState(0);
   const [fontSize, setFontSize] = useState(readMobileFontSize);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [pendingSelectionKey, setPendingSelectionKey] = useState<string | null>(null);
@@ -179,7 +182,7 @@ export default function MobileSessionView({
 
   useEffect(() => {
     terminalRef.current?.setFontSize(fontSize);
-  }, [fontSize, selectedKey]);
+  }, [fontSize, selectedKey, terminalVersion]);
 
   function changeFontSize(size: MobileFontSizeValue) {
     setFontSize(size);
@@ -281,6 +284,14 @@ export default function MobileSessionView({
                 Text
               </button>
             )}
+            {selected && !initialLoading && (
+              <RefreshTerminalButton
+                sessionId={selected.session.id}
+                onRefresh={() => setTerminalVersion((version) => version + 1)}
+              />
+            )}
+            {/* Fit remounts with the terminal. A separate slot keeps it ahead of Compose on refresh. */}
+            <span className="mobile-terminal-controls" ref={setFitSlot} />
             <span className="mobile-terminal-controls" ref={setControlsSlot} />
             {selected && (
               <button
@@ -309,7 +320,7 @@ export default function MobileSessionView({
           <div className="mobile-terminal">
             <TerminalTile
               ref={terminalRef}
-              key={`terminal:${selected.key}`}
+              key={`terminal:${selected.key}:${terminalVersion}`}
               server={selected.server}
               sessionId={selected.session.id}
               // Offered once the session has ended or lost its row; the
@@ -319,7 +330,7 @@ export default function MobileSessionView({
               }}
               onOpenFile={(file) => setFileTarget({ server: selected.server, sessionId: selected.session.id, file })}
               sizePolicy="passive"
-              controlsSlot={controlsSlot}
+              controlsSlot={fitSlot}
               touchScrollback
             />
             <MobileCompose key={`compose:${selected.key}`} terminalRef={terminalRef} controlsSlot={controlsSlot} />

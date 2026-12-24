@@ -27,6 +27,7 @@ import type { GitAdviceTarget } from "./gitAdvice";
 import GitAdviceDialog from "./GitAdviceDialog";
 import GitAdviceMark from "./GitAdviceMark";
 import PaneTextReader from "./PaneTextReader";
+import RefreshTerminalButton from "./RefreshTerminalButton";
 import FileViewer from "../files/FileViewer";
 import { orderMobileSessions } from "./mobileModel";
 import type { Session, Tool } from "./types";
@@ -174,8 +175,11 @@ export default function GridPage({
   const sessionFetches = useRef<Record<string, { queued: boolean; settle: boolean }>>({});
   // Ephemeral: which tile fills the viewport (tile key), or null for grid view.
   const [maximizedKey, setMaximizedKey] = useState<string | null>(null);
-  // Ephemeral: a just-launched tile whose terminal should grab keyboard focus
-  // so the user can type immediately. Only the freshly-mounted tile reads it.
+  // Changing only the terminal's key gives it a fresh xterm and tmux attach,
+  // just like removing and reopening the tile, without touching the layout.
+  const [terminalVersions, setTerminalVersions] = useState<Record<string, number>>({});
+  // Focus a newly launched or refreshed terminal so the user can type
+  // immediately. Only the freshly mounted terminal reads this.
   const [focusKey, setFocusKey] = useState<string | null>(null);
   // Tile key of the session the user is working in — last tile to take focus,
   // and it stays after focus leaves the grid entirely (clicking the launcher
@@ -854,18 +858,19 @@ export default function GridPage({
               );
             }
             const session = (sessionsByServer[tile.serverId] ?? []).find((s) => s.id === tile.sessionId);
+            const key = tileKey(tile);
             return (
               <div className="tile-cell">
                 <div
                   className="tile-header"
                   style={session ? dirTintStyle(session.dir) : undefined}
-                  onDoubleClick={() => setMaximizedKey((k) => (k === tileKey(tile) ? null : tileKey(tile)))}
+                  onDoubleClick={() => setMaximizedKey((k) => (k === key ? null : key))}
                 >
                   <TileTitle
                     sessionId={tile.sessionId}
                     text={sessionTitle(toolsByServer[tile.serverId], session)}
                     label={session?.label ?? ""}
-                    onEditingChange={(editing) => setEditingKey(editing ? tileKey(tile) : null)}
+                    onEditingChange={(editing) => setEditingKey(editing ? key : null)}
                     onRename={(label) => renameSession(server, tile.sessionId, label)}
                   />
                   {session && (
@@ -914,6 +919,15 @@ export default function GridPage({
                         Text
                       </button>
                     )}
+                    {session?.status === "running" && (
+                      <RefreshTerminalButton
+                        sessionId={session.id}
+                        onRefresh={() => {
+                          setFocusKey(key);
+                          setTerminalVersions((versions) => ({ ...versions, [key]: (versions[key] ?? 0) + 1 }));
+                        }}
+                      />
+                    )}
                     <button
                       aria-label={`remove session ${tile.sessionId} from grid`}
                       title="remove from grid"
@@ -940,9 +954,10 @@ export default function GridPage({
                 ) : (
                   <div className="tile-body">
                     <TerminalTile
+                      key={terminalVersions[key] ?? 0}
                       server={server}
                       sessionId={tile.sessionId}
-                      autoFocus={tileKey(tile) === focusKey}
+                      autoFocus={key === focusKey}
                       // The terminal only offers its dismiss once the daemon
                       // has said the session ended or has no row at all.
                       onClose={() => dismissTile(server, tile.sessionId, real)}

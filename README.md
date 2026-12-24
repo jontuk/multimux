@@ -95,6 +95,8 @@ a new CA. Trust it on each client and remove the old one.
   browsable with the arrow keys) and launches the selected tool there.
 - **Drag** tiles to move them and boundaries to resize; **double-click** a
   header to maximise, a title to rename, a boundary to reset sizes.
+- **↻** beside **Text** reconnects that terminal to redraw a garbled display.
+  Your session keeps running and the layout stays in place.
 - **−** removes a tile but leaves the session running; **✕** kills it.
 - **Directory filter** buttons solo one directory's sessions, each with its own
   remembered layout (`Ctrl+Alt+←/→` to cycle, `Ctrl+Alt+0` for all). A pill's

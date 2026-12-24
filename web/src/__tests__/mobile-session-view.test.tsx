@@ -178,7 +178,7 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-test("orders mobile actions as New, Text, Fit, Compose, font, terminate, Settings", () => {
+test("mobile actions stay in order when the terminal refreshes", async () => {
   render(
     <MobileSessionView
       servers={[local]}
@@ -190,19 +190,51 @@ test("orders mobile actions as New, Text, Fit, Compose, font, terminate, Setting
   );
 
   const actions = document.querySelector<HTMLElement>(".mobile-session-actions")!;
-  expect(
+  const actionNames = () =>
     Array.from(actions.querySelectorAll("button, select, a")).map(
       (node) => node.getAttribute("aria-label") ?? node.textContent,
-    ),
-  ).toEqual([
+    );
+  const expected = [
     "New session",
     "Read text from session 1",
+    "Refresh terminal for session 1",
     "Fit session to phone",
     "Compose",
     "Terminal font size",
     "terminate session 1",
     "Settings",
-  ]);
+  ];
+  expect(actionNames()).toEqual(expected);
+  await userEvent.click(screen.getByRole("button", { name: "Refresh terminal for session 1" }));
+  expect(actionNames()).toEqual(expected);
+});
+
+test("refresh reattaches the selected terminal with its font size and keeps the Compose draft", async () => {
+  localStorage.setItem("multimux.mobileFontSize", "11");
+  const onRefresh = vi.fn();
+  render(
+    <MobileSessionView
+      servers={[local]}
+      sessions={[session(1), session(2)]}
+      toolsByServer={{ local: tools }}
+      initialLoading={false}
+      onRefresh={onRefresh}
+    />,
+  );
+  swipe(document.querySelector<HTMLElement>(".mobile-session-header")!, { toX: 52 });
+  await userEvent.click(screen.getByRole("button", { name: "Compose" }));
+  const editor = screen.getByRole("textbox", { name: "Compose terminal input" });
+  fireEvent.change(editor, { target: { value: "unsent" } });
+  terminalFontSizes.length = 0;
+
+  await userEvent.click(screen.getByRole("button", { name: "Refresh terminal for session 2" }));
+
+  expect(terminalAttached.mock.calls).toEqual([[1], [2], [2]]);
+  expect(terminalFontSizes).toEqual([{ sessionId: 2, size: 11 }]);
+  expect(screen.getByTestId("term-2")).toHaveAttribute("data-size-policy", "passive");
+  expect(screen.getByRole("textbox", { name: "Compose terminal input" })).toHaveValue("unsent");
+  expect(terminalCalls).toEqual([]);
+  expect(onRefresh).not.toHaveBeenCalled();
 });
 
 test("mobile terminate asks first and keeps the session when declined", async () => {

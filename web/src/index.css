@@ -1008,6 +1008,8 @@ a {
 .tile-title {
   font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tile-title-input {
@@ -2254,6 +2256,7 @@ a {
   .app.grid-route .mobile-session-actions {
     grid-area: actions;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 0.35rem;
@@ -2277,6 +2280,16 @@ a {
   .app.grid-route .mobile-new-session,
   .app.grid-route .mobile-session-actions button {
     padding: 0.2rem 0.4rem;
+  }
+
+  @media (max-width: 360px) {
+    .app.grid-route .mobile-session-actions {
+      gap: 0.2rem;
+    }
+
+    .app.grid-route .mobile-session-actions button {
+      padding-inline: 0.25rem;
+    }
   }
 
   .app.grid-route .mobile-session-actions button.danger {

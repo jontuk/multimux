@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { FileTarget } from "../api";
@@ -102,6 +102,8 @@ function mockFetch(layout: unknown, sessionList: unknown[] = sessions) {
 }
 
 afterEach(() => {
+  // Count teardown unmounts against this test before clearing the spies.
+  cleanup();
   terminalLifecycle.constructed.mockClear();
   terminalLifecycle.attached.mockClear();
   terminalLifecycle.unmounted.mockClear();
@@ -136,8 +138,13 @@ test("desktop Text precedes destructive actions and never reconnects the termina
   expect(
     within(actions)
       .getAllByRole("button")
-      .map((button) => button.textContent),
-  ).toEqual(["Text", "−", "✕"]);
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual([
+    "Read text from session 1",
+    "Refresh terminal for session 1",
+    "remove session 1 from grid",
+    "terminate session 1",
+  ]);
   await userEvent.click(within(actions).getByRole("button", { name: "Read text from session 1" }));
   expect(await screen.findByText("pane snapshot")).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/sessions/1/text"))).toBe(true);
@@ -152,7 +159,35 @@ test("desktop Text precedes destructive actions and never reconnects the termina
   expect(terminalLifecycle.unmounted).not.toHaveBeenCalled();
 });
 
-test("desktop Text is absent for ended and unresolved sessions", async () => {
+test("refresh reattaches only the chosen terminal and keeps its maximized tile in place", async () => {
+  stubMatchMedia(false);
+  const fetchMock = mockFetch({
+    shape: { rows: 1, cols: 2 },
+    tiles: [
+      { serverId: "local", sessionId: 1 },
+      { serverId: "local", sessionId: 2 },
+    ],
+  });
+  render(<GridPage />);
+  const first = await screen.findByTestId("term-1");
+  const second = screen.getByTestId("term-2");
+  const refresh = screen.getByRole("button", { name: "Refresh terminal for session 2" });
+  const tile = refresh.closest(".tile")!;
+  await userEvent.dblClick(refresh.closest(".tile-header")!);
+  expect(tile).toHaveClass("tile-maximized");
+
+  await userEvent.dblClick(refresh);
+
+  expect(screen.getByTestId("term-1")).toBe(first);
+  expect(screen.getByTestId("term-2")).not.toBe(second);
+  expect(screen.getByTestId("term-2").closest(".tile")).toBe(tile);
+  expect(tile).toHaveClass("tile-maximized");
+  expect(terminalLifecycle.unmounted.mock.calls).toEqual([[2]]);
+  expect(layoutPuts(fetchMock)).toHaveLength(0);
+  expect(sessionWrites(fetchMock)).toEqual([]);
+});
+
+test("desktop Text and refresh are absent for ended and unresolved sessions", async () => {
   stubMatchMedia(false);
   const layout = {
     shape: { rows: 1, cols: 2 },
@@ -165,6 +200,7 @@ test("desktop Text is absent for ended and unresolved sessions", async () => {
   render(<GridPage />);
   await screen.findByText(/session ended/);
   expect(screen.queryByRole("button", { name: /Read text from session (4|99)/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Refresh terminal/ })).not.toBeInTheDocument();
 });
 
 test("desktop directory shortcuts stay inert while pane text is open", async () => {
@@ -1570,10 +1606,8 @@ test("a divider drag under a multi-directory filter keeps the hidden tiles", asy
   gridRect(1000, 1000);
   render(<GridPage />);
   await screen.findByTestId("term-1");
-  // /d is filtered out but stays mounted offscreen. (Clear here: the previous
-  // test's teardown unmounts land after afterEach has already cleared.)
+  // /d is filtered out but stays mounted offscreen.
   expect(screen.getByTestId("term-5")).toBeInTheDocument();
-  terminalLifecycle.unmounted.mockClear();
   const divider = document.querySelector('[data-divider="row-0"]') as HTMLElement;
 
   fireEvent.pointerDown(divider, { pointerId: 1, clientX: 500, clientY: 500 });
