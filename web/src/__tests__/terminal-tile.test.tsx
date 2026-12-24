@@ -52,6 +52,9 @@ vi.mock("@xterm/xterm", () => ({
     open(parent: HTMLElement) {
       this.element = document.createElement("div");
       this.element.className = "xterm";
+      const screen = document.createElement("div");
+      screen.className = "xterm-screen";
+      this.element.append(screen);
       parent.append(this.element);
     }
     loadAddon(addon: unknown) {
@@ -873,7 +876,7 @@ test("PTY socket carries this browser's client id", () => {
 // selects, Shift+drag reaches tmux.
 test("plain drag forces selection, Shift+drag passes through to tmux", () => {
   const { container } = render(<TerminalTile server={server} sessionId={7} onClose={() => {}} />);
-  const term = container.querySelector(".terminal-tile > div")!;
+  const term = container.querySelector(".xterm-screen")!;
   // jsdom is not a Mac, so the flag under test is shiftKey.
   const forced = (init: MouseEventInit) => {
     const e = new MouseEvent("mousedown", { bubbles: true, button: 0, ...init });

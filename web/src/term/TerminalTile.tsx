@@ -14,6 +14,7 @@ import { encodeResize, parseServerText } from "./protocol";
 import { isReflowHeld, onReflowRelease } from "./reflowGate";
 import { fileLinkProvider } from "./fileLinks";
 import { wrapAwareLinkProvider } from "./links";
+import { installTerminalMouse } from "./mouse";
 import { installTouchScroll } from "./touchScroll";
 import { selectedText } from "./wrap";
 import { dragHasFiles, imageFiles, quotePath, uploadImage } from "./upload";
@@ -46,11 +47,6 @@ type Props = {
   touchScrollback?: boolean;
   onOpenFile?: (target: FileTarget) => void;
 };
-
-// Mirrors xterm.js's own isMac (common/Platform.ts) — it gates selection
-// behaviour on exactly this list, so shiftDragCapture must agree with it or
-// the bypass fires on a platform where Shift already works.
-const isMac = ["Macintosh", "MacIntel", "MacPPC", "Mac68K"].includes(navigator.platform);
 
 // "offline" retries automatically; "exited", "missing", and "auth" are
 // terminal — the loop stops and the overlay offers dismiss/reconnect.
@@ -194,7 +190,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       fontSize: fontSizeRef.current,
       // On Mac, xterm.js only bypasses app mouse-mode for Option+drag (never
       // Shift — that's hardcoded Linux/Windows-only in SelectionService).
-      // selectDragCapture below drives that flag, so this must stay on.
+      // installTerminalMouse drives that flag, so this must stay on.
       macOptionClickForcesSelection: true,
     });
     const fit = new FitAddon();
@@ -529,19 +525,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     captureContainer.addEventListener("dragover", fileDragOver, true);
     captureContainer.addEventListener("drop", fileDrop, true);
 
-    // Drag-to-select without a modifier, Shift+drag to reach tmux. tmux mouse
-    // mode normally owns click-drag; xterm.js's escape hatch
-    // (shouldForceSelection) is Option-only on Mac and Shift-only elsewhere,
-    // both read off the mousedown. Shadow that property on the instance in the
-    // capture phase, before xterm.js's bubble-phase listeners see it, and set
-    // it from the inverse of Shift: plain drag selects, Shift+drag (pane
-    // focus/resize, copy-mode drag) passes through to tmux.
-    const forceProp = isMac ? "altKey" : "shiftKey";
-    const selectDragCapture = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      Object.defineProperty(e, forceProp, { value: !e.shiftKey, configurable: true });
-    };
-    captureContainer.addEventListener("mousedown", selectDragCapture, true);
+    const disposeMouse = installTerminalMouse(term);
 
     // Copy-on-select, so a drag is the whole gesture — no Cmd/Ctrl+C. Deferred
     // to the end of the drag: onSelectionChange fires per mousemove, and each
@@ -652,7 +636,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       captureContainer.removeEventListener("paste", imagePasteCapture, true);
       captureContainer.removeEventListener("dragover", fileDragOver, true);
       captureContainer.removeEventListener("drop", fileDrop, true);
-      captureContainer.removeEventListener("mousedown", selectDragCapture, true);
+      disposeMouse();
       if (copyTimeoutId) clearTimeout(copyTimeoutId);
       selectionSub.dispose();
       linkProvider?.dispose();

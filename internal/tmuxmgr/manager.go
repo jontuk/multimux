@@ -130,8 +130,8 @@ func sessionOptions(target string) [][]string {
 		// Mouse mode: wheel/trackpad scrolls tmux copy-mode instead of
 		// xterm.js synthesizing up/down keys (which the shell would treat as
 		// history navigation). Scoped per session; user's other tmux sessions
-		// untouched. Trade-off: tmux owns click-drag selection; hold
-		// Option/Shift for native browser selection.
+		// untouched. The browser sends clicks and Shift+drags through to
+		// tmux and keeps plain drags for text selection.
 		{"set-option", "-t", target, "mouse", "on"},
 	}
 }

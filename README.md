@@ -100,8 +100,11 @@ a new CA. Trust it on each client and remove the old one.
   remembered layout (`Ctrl+Alt+←/→` to cycle, `Ctrl+Alt+0` for all). A pill's
   **+** shows another directory as well; its **×** closes that directory's
   sessions.
-- **Selecting text** copies to the clipboard; hold **Shift** to send the drag to
-  tmux. Copy-mode yanks reach the clipboard via OSC 52. Lines the terminal or a
+- **Click** to interact with a terminal app that supports the mouse. For example,
+  click a file link in Codex to open it in the sidebar. Multimux handles visible
+  URLs and recognised file paths itself.
+- **Drag** to select and copy text. Hold **Shift** to send the drag to tmux.
+  Copy-mode yanks reach the clipboard via OSC 52. Lines the terminal or a
   tool such as Claude Code wrapped are rejoined when copied. That is a guess, so
   a full-width line can occasionally join the next; the **Text** view's **Raw**
   button shows and copies the original line breaks.
