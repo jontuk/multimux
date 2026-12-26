@@ -9,7 +9,7 @@ afterEach(() => {
 
 // Use real xterm so the test covers both selection and the bytes tmux gets.
 // Give jsdom's character measurement span an 8x16 cell.
-async function setup(text = "per-attempt measurements") {
+async function setup(text = "per-attempt measurements", touchScrollback = false) {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
     return (this.textContent?.length ?? 0) * 8;
   });
@@ -40,7 +40,13 @@ async function setup(text = "per-attempt measurements") {
   const server = { id: "local", origin: "http://daemon.test", name: "local" };
   const onOpenFile = vi.fn();
   const { container } = render(
-    <TerminalTile server={server} sessionId={7} onOpenFile={onOpenFile} onClose={() => {}} />,
+    <TerminalTile
+      server={server}
+      sessionId={7}
+      onOpenFile={onOpenFile}
+      onClose={() => {}}
+      touchScrollback={touchScrollback}
+    />,
   );
   const screen = container.querySelector<HTMLElement>(".xterm-screen")!;
   screen.style.padding = "0px";
@@ -52,6 +58,26 @@ async function setup(text = "per-attempt measurements") {
 }
 
 const point = { clientX: 20, clientY: 8, detail: 1 };
+
+test("each vertical wheel tick sends two reports at the pointed cell", async () => {
+  const { screen, input } = await setup();
+  fireEvent.wheel(screen, { ...point, deltaY: -100 });
+  fireEvent.wheel(screen, { ...point, deltaY: 100 });
+  fireEvent.wheel(screen, { ...point, deltaX: 100 });
+  expect(input).toEqual(["\x1b[<64;3;1M", "\x1b[<64;3;1M", "\x1b[<65;3;1M", "\x1b[<65;3;1M"]);
+});
+
+test("a 16-pixel finger drag sends four wheel reports in each direction", async () => {
+  const { screen, input } = await setup("", true);
+  const touch = { ...point, pointerId: 1, pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(screen, touch);
+  fireEvent.pointerMove(screen, { ...touch, clientY: 24 });
+  // The screen loses implicit capture when the xterm root takes over the drag.
+  fireEvent.lostPointerCapture(screen, touch);
+  fireEvent.pointerMove(screen, touch);
+  fireEvent.pointerUp(screen, touch);
+  expect(input).toEqual([...Array(4).fill("\x1b[<64;3;2M"), ...Array(4).fill("\x1b[<65;3;1M")]);
+});
 
 test("a plain click sends one unmodified press and release at the clicked cell", async () => {
   const { screen, input } = await setup();

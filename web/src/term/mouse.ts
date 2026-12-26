@@ -10,6 +10,16 @@ export function installTerminalMouse(term: Terminal): () => void {
   const element = term.element!;
   const screen = element.querySelector<HTMLElement>(".xterm-screen")!;
   let start: { x: number; y: number } | null = null;
+  let wheelReplay: WheelEvent | null = null;
+
+  function onWheel(e: WheelEvent) {
+    if (e === wheelReplay || e.deltaY === 0 || term.modes.mouseTrackingMode === "none") return;
+    // In mouse mode xterm sends at most one report per event, even with
+    // scrollSensitivity set to 2. Replay both wheel and touch steps once.
+    wheelReplay = new WheelEvent("wheel", e);
+    element.dispatchEvent(wheelReplay);
+    wheelReplay = null;
+  }
 
   function cancelClick() {
     start = null;
@@ -53,6 +63,7 @@ export function installTerminalMouse(term: Terminal): () => void {
     element.dispatchEvent(new MouseEvent("mousedown", { clientX: e.clientX, clientY: e.clientY, buttons: 1 }));
   }
 
+  element.addEventListener("wheel", onWheel, true);
   screen.addEventListener("mousedown", onDown, true);
   screen.addEventListener("mousemove", onMove);
   screen.addEventListener("mouseup", onUp);
@@ -61,6 +72,7 @@ export function installTerminalMouse(term: Terminal): () => void {
   window.addEventListener("blur", cancelClick);
 
   return () => {
+    element.removeEventListener("wheel", onWheel, true);
     screen.removeEventListener("mousedown", onDown, true);
     screen.removeEventListener("mousemove", onMove);
     screen.removeEventListener("mouseup", onUp);

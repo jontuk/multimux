@@ -77,6 +77,9 @@ export function installTouchScroll(element: HTMLElement, isReady: () => boolean)
   }
 
   function onPointerEnd(event: PointerEvent) {
+    // Taking capture from a touched child bubbles its lostpointercapture
+    // through the root. Only the root losing capture ends the drag.
+    if (event.type === "lostpointercapture" && event.target !== element) return;
     if (gesture?.pointerId === event.pointerId) clear();
   }
 
