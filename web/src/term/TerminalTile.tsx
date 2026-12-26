@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -154,17 +154,31 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     }),
     [],
   );
-  // Fire the initial focus once; reconnects (retryNonce/url) re-run the effect
-  // but must not steal focus back from wherever the user has since moved.
-  const didAutoFocus = useRef(false);
-  // Capture the mount-time value so autoFocus isn't an effect dep — only the
-  // initial focus matters, and a later prop flip must not reconnect the term.
-  const autoFocusRef = useRef(autoFocus);
+  const pendingFocus = useRef(autoFocus);
   const [state, setState] = useState<ConnState>("connecting");
   // Bumped by the auth overlay's reconnect button to restart the effect.
   const [retryNonce, setRetryNonce] = useState(0);
   // Progress or failure of an image paste/drop upload (see upload.ts).
   const [uploadNote, setUploadNote] = useState<string | null>(null);
+
+  // Only an uninterrupted first attach gets focus. If typing began while
+  // connecting, focusing now could send just the tail of a command to tmux.
+  useLayoutEffect(() => {
+    if (!pendingFocus.current) return;
+    if (state !== "connecting") {
+      if (state === "open" && !document.hidden) operationsRef.current.focus();
+      pendingFocus.current = false;
+      return;
+    }
+    const controller = new AbortController();
+    const cancel = () => {
+      pendingFocus.current = false;
+    };
+    for (const type of ["keydown", "paste", "pointerdown", "focusin", "blur"]) {
+      window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+    }
+    return () => controller.abort();
+  }, [state]);
 
   // Depend on the URL string, not the server object: listServers() returns
   // fresh objects each render, but the string only changes when it matters.
@@ -275,10 +289,6 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     const disposeTouchScroll = touchScrollback
       ? installTouchScroll(term.element!, () => term.modes.mouseTrackingMode !== "none")
       : () => {};
-    if (autoFocusRef.current && !didAutoFocus.current) {
-      didAutoFocus.current = true;
-      term.focus();
-    }
     const encoder = new TextEncoder();
 
     let ws: WebSocket | null = null;
@@ -417,6 +427,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       };
       ws.onclose = async () => {
         if (closed) return;
+        term.textarea?.blur();
         setState("offline");
         const kind = await classifyClose(serverRef.current, sessionId);
         if (closed) return;
@@ -560,7 +571,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     // from there resizes the window under whoever is really typing. Browsers
     // without userActivation (and jsdom) keep the unconditional behaviour.
     const claimOnFocus = () => {
-      if (sizePolicy !== "follow-input") return;
+      if (sizePolicy !== "follow-input" || pendingFocus.current) return;
       const activation = navigator.userActivation as UserActivation | undefined;
       if (activation && !activation.isActive) return;
       sendResize(true);
@@ -623,6 +634,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       closed = true;
       if (reconnectTimeoutId) clearTimeout(reconnectTimeoutId);
       if (ws) {
+        ws.onopen = null;
         ws.onmessage = null;
         ws.onclose = null;
         ws.close();
@@ -676,13 +688,19 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
 
   return (
     <div className="terminal-tile" style={{ position: "relative", height: "100%" }}>
-      <div ref={containerRef} className={touchScrollback ? "touch-scrollback" : undefined} style={{ height: "100%" }} />
+      <div
+        ref={containerRef}
+        inert={state !== "open"}
+        className={touchScrollback ? "touch-scrollback" : undefined}
+        style={{ height: "100%" }}
+      />
       {controlsSlot && fitButton ? createPortal(fitButton, controlsSlot) : fitButton}
       {uploadNote && (
         <div className="upload-note" role="status">
           {uploadNote}
         </div>
       )}
+      {state === "connecting" && <div className="overlay">connecting…</div>}
       {state === "offline" && <div className="overlay">daemon unreachable — retrying…</div>}
       {state === "exited" && (
         <div className="overlay">

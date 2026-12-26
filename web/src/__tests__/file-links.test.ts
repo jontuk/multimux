@@ -33,9 +33,10 @@ describe("extractFileCandidates", () => {
     expect(extractFileCandidates(input)).toEqual([]);
   });
 
-  it("skips URLs but keeps neighbouring paths", () => {
-    const got = extractFileCandidates("a.png https://x.io/b.png c/d.txt");
-    expect(got.map((c) => c.path)).toEqual(["a.png", "c/d.txt"]);
+  it("keeps neighbouring paths as it passes consecutive URLs and embedded links", () => {
+    const text = "a.png https://x.io/b.png https://x.io/c\nc/d.txt e/f.ts:4 url=https://y.io/g.ts h.txt";
+    const got = extractFileCandidates(text);
+    expect(got.map((c) => text.slice(c.start, c.end))).toEqual(["a.png", "c/d.txt", "e/f.ts:4", "h.txt"]);
   });
 
   it("finds a path wrapped across rows via readBlock", () => {

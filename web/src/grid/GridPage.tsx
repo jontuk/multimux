@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { del, dismissSession, getJSON, putJSON, type FileTarget } from "../api";
+import { dismissSession, getJSON, putJSON, type FileTarget } from "../api";
 import { connectServer, listServers, localServer, removeServer, type Server } from "../servers";
 import {
   addTile,
@@ -36,6 +36,7 @@ import { dirTintStyle } from "./dirColor";
 import DirFilterBar from "./DirFilterBar";
 import { cycleSolo, dirButtons, effectiveDirs, filterLayout, selectedDirs, setSelectedDirs } from "./dirFilter";
 import { endedTileKeys } from "./endedSessions";
+import { useSessionTermination, type SessionTarget } from "./useSessionTermination";
 import { applyOverlay, orderOf, seedOverlay, setViewOverlay, swapOrder, viewOverlay, type Overlay } from "./viewLayout";
 
 type OpenFile = { server: Server; sessionId: number; file: FileTarget };
@@ -614,15 +615,19 @@ export default function GridPage({
     setOverlay(next);
   };
 
-  async function terminateSession(server: Server, sessionId: number, tileIndex: number) {
+  const { terminate, terminationError } = useSessionTermination();
+
+  async function terminateTiles(targets: SessionTarget[]) {
+    const ended = await terminate(targets);
+    // A previous close or a drag can repack the grid while DELETE is in flight.
+    if (ended.size) persist((l) => removeTilesWhere(l, (t) => ended.has(tileKey(t))));
+    refreshSessions(false, targets.length === 1 ? targets[0].server : undefined);
+    return ended.size === targets.length;
+  }
+
+  function terminateSession(server: Server, sessionId: number) {
     if (confirmTerminate && !window.confirm(`Terminate session #${sessionId}?`)) return;
-    try {
-      await del(server, `/api/sessions/${sessionId}`);
-    } catch {
-      // Session may already be gone; drop the tile either way.
-    }
-    persist((l) => removeTile(l, tileIndex));
-    dismissSessions(server, [sessionId]);
+    void terminateTiles([{ server, id: sessionId }]);
   }
 
   // Drop a tile whose session has ended, and the session's row with it.
@@ -651,18 +656,7 @@ export default function GridPage({
     );
     if (doomed.length === 0) return;
     if (confirmTerminate && !window.confirm(`Terminate ${doomed.length} session(s) in ${path}?`)) return;
-    // A session may already be gone; drop its tile either way. Each row goes
-    // with its session — see dismissSessions.
-    await Promise.all(
-      doomed.map(({ server, id }) =>
-        del(server, `/api/sessions/${id}`)
-          .catch(() => {})
-          .then(() => dismissSession(server, id)),
-      ),
-    );
-    const keys = new Set(doomed.map(({ server, id }) => tileKey({ serverId: server.id, sessionId: id })));
-    // One layout write for the batch, not one per session.
-    persist((l) => removeTilesWhere(l, (t) => keys.has(tileKey(t))));
+    if (!(await terminateTiles(doomed))) return;
     // The directory is about to lose its button, and a selection with no button
     // is not in effect anyway — remove it rather than leave it in storage to
     // reappear if the directory ever comes back.
@@ -671,7 +665,6 @@ export default function GridPage({
       const next = prev.filter((p) => p !== path);
       return next.length > 0 ? next : null;
     });
-    refreshSessions();
   }
 
   // Sessions running on some server but not shown in any tile. Dead sessions
@@ -939,7 +932,7 @@ export default function GridPage({
                       className="danger"
                       aria-label={`terminate session ${tile.sessionId}`}
                       title="terminate session"
-                      onClick={() => terminateSession(server, tile.sessionId, real)}
+                      onClick={() => terminateSession(server, tile.sessionId)}
                     >
                       ✕
                     </button>
@@ -980,6 +973,7 @@ export default function GridPage({
     // of the tab order and the accessibility tree, and each terminal sees its
     // box go and gives up its WebGL context until the box returns.
     <div className="grid-page" style={active ? undefined : { display: "none" }}>
+      {terminationError}
       {servers.map((s) => (
         <EventsBridge
           key={s.id}

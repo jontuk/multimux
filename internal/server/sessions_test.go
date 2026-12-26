@@ -328,6 +328,45 @@ func TestResolveSubdirLexicalEscape(t *testing.T) {
 	}
 }
 
+// tmux can silently fall back to HOME if it can't enter a place that was
+// valid when configured. Reject it before creating any rows or sessions.
+func TestCreateSessionUnavailablePlace(t *testing.T) {
+	s, st, token := newTmuxTestServer(t)
+	tool, err := st.CreateTool("sh", "sleep 60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	dir, err := st.CreateDir("project", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"toolId":%d,"dirId":%d}`, tool.ID, dir.ID)
+	check := func() {
+		t.Helper()
+		if w := do(t, s, "POST", "/api/sessions", token, body); w.Code != 400 {
+			t.Errorf("launch = %d, want 400: %s", w.Code, w.Body.String())
+		}
+	}
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(base, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	if err := os.Remove(base); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := os.WriteFile(base, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if sessions, err := st.ListSessions(); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions = %v, err = %v, want none", sessions, err)
+	}
+}
+
 // The configured dirs are the whole allow-list of launch locations: a subdir
 // must not reach outside one, and must not create anything.
 func TestCreateSessionSubdirRejected(t *testing.T) {

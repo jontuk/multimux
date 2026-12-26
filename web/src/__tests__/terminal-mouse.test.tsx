@@ -1,4 +1,5 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import TerminalTile from "../term/TerminalTile";
 
@@ -9,7 +10,7 @@ afterEach(() => {
 
 // Use real xterm so the test covers both selection and the bytes tmux gets.
 // Give jsdom's character measurement span an 8x16 cell.
-async function setup(text = "per-attempt measurements", touchScrollback = false) {
+function renderTerminal(autoFocus = false, touchScrollback = false) {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
     return (this.textContent?.length ?? 0) * 8;
   });
@@ -26,10 +27,16 @@ async function setup(text = "per-attempt measurements", touchScrollback = false)
   class Socket {
     static OPEN = 1;
     static instance: Socket;
-    readyState = 1;
+    readyState = 0;
+    onopen!: () => void;
+    onclose!: () => void;
     onmessage!: (e: { data: ArrayBuffer }) => void;
     constructor() {
       Socket.instance = this;
+    }
+    open() {
+      this.readyState = Socket.OPEN;
+      act(() => this.onopen());
     }
     send(data: Uint8Array | string) {
       if (typeof data !== "string") input.push(new TextDecoder().decode(data));
@@ -43,6 +50,7 @@ async function setup(text = "per-attempt measurements", touchScrollback = false)
     <TerminalTile
       server={server}
       sessionId={7}
+      autoFocus={autoFocus}
       onOpenFile={onOpenFile}
       onClose={() => {}}
       touchScrollback={touchScrollback}
@@ -50,12 +58,57 @@ async function setup(text = "per-attempt measurements", touchScrollback = false)
   );
   const screen = container.querySelector<HTMLElement>(".xterm-screen")!;
   screen.style.padding = "0px";
+  return { screen, input, onOpenFile, Socket, container, textarea: container.querySelector("textarea")! };
+}
+
+async function setup(text = "per-attempt measurements", touchScrollback = false) {
+  const { screen, input, onOpenFile, Socket } = renderTerminal(false, touchScrollback);
+  Socket.instance.open();
   // tmux enables button tracking and SGR mouse encoding on the attached PTY.
   const data = Uint8Array.from(new TextEncoder().encode("\x1b[?1002h\x1b[?1006h" + text));
   Socket.instance.onmessage({ data: data.buffer });
   await waitFor(() => expect(screen.closest(".xterm")).toHaveClass("enable-mouse-events"));
   return { screen, input, onOpenFile };
 }
+
+test("typing while a new terminal connects cannot send the tail of a command", async () => {
+  const { Socket, input, textarea } = renderTerminal(true);
+  await userEvent.keyboard("echo ");
+  Socket.instance.open();
+  await userEvent.keyboard("date{Enter}");
+  expect(input.join("")).toBe("");
+  textarea.focus();
+  await userEvent.keyboard("echo date{Enter}");
+  expect(input.join("")).toBe("echo date\r");
+});
+
+test("initial focus waits for the connection and does not return after a disconnect", async () => {
+  vi.stubGlobal("fetch", async () => Response.json([{ id: 7, status: "running" }]));
+  const { Socket, input, textarea, container } = renderTerminal(true);
+  const first = Socket.instance;
+  expect(textarea).not.toHaveFocus();
+  expect(container).toHaveTextContent(/connecting/i);
+  first.open();
+  expect(textarea).toHaveFocus();
+  await userEvent.keyboard("echo ");
+
+  first.readyState = 3;
+  await act(async () => first.onclose());
+  expect(textarea).not.toHaveFocus();
+  await waitFor(() => expect(Socket.instance).not.toBe(first));
+  Socket.instance.open();
+  await userEvent.keyboard("date{Enter}");
+  expect(input.join("")).toBe("echo ");
+});
+
+test("a slow attach never takes focus back from another control", () => {
+  const { Socket } = renderTerminal(true);
+  const { getByRole } = render(<input />);
+  const field = getByRole("textbox", { name: "" });
+  field.focus();
+  Socket.instance.open();
+  expect(field).toHaveFocus();
+});
 
 const point = { clientX: 20, clientY: 8, detail: 1 };
 

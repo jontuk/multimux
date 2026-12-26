@@ -282,8 +282,8 @@ test("mobile terminate deletes the selected session once confirmed", async () =>
   ]);
 });
 
-test("mobile terminate still refreshes when neither request gets through", async () => {
-  vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+test("mobile terminate reports failure and refreshes without dismissing the running session", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const onRefresh = vi.fn();
   render(
@@ -300,6 +300,8 @@ test("mobile terminate still refreshes when neither request gets through", async
 
   await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   expect(screen.getByLabelText("terminate session 1")).toBeEnabled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(screen.getByRole("alert")).toHaveTextContent(/#1.*Can't reach/);
 });
 
 test("dismissing a mobile terminal whose session ended deletes the row, then refreshes", async () => {

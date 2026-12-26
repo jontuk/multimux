@@ -726,6 +726,45 @@ test("terminating a session also deletes its row, after the kill", async () => {
   expect(screen.queryByTestId("term-1")).not.toBeInTheDocument();
 });
 
+test("overlapping terminations remove the intended sessions after the grid repacks", async () => {
+  const tiles = [1, 2, 5].map((sessionId) => ({ serverId: "local", sessionId }));
+  const fetchMock = mockFetch({ shape: { rows: 1, cols: 3 }, tiles });
+  render(<GridPage />);
+  await screen.findByTestId("term-5");
+
+  let finishFirst!: (r: Response) => void;
+  let finishSecond!: (r: Response) => void;
+  fetchMock
+    .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+    .mockImplementationOnce(() => new Promise((resolve) => (finishSecond = resolve)));
+  await userEvent.click(screen.getByLabelText("terminate session 1"));
+  await userEvent.click(screen.getByLabelText("terminate session 2"));
+  await act(async () => finishFirst(new Response(null, { status: 204 })));
+  await act(async () => finishSecond(new Response(null, { status: 204 })));
+
+  expect(JSON.parse(String(layoutPuts(fetchMock).at(-1)![1]?.body)).tiles).toEqual([tiles[2]]);
+  expect(screen.getByTestId("term-5")).toBeInTheDocument();
+});
+
+test("a failed termination preserves the tile and reports the error until retried", async () => {
+  const tiles = [{ serverId: "local", sessionId: 1 }];
+  const fetchMock = mockFetch({ shape: { rows: 1, cols: 1 }, tiles });
+  render(<GridPage />);
+  const terminate = await screen.findByLabelText("terminate session 1");
+  fetchMock.mockResolvedValueOnce(new Response("tmux failed", { status: 500 }));
+  await userEvent.click(terminate);
+  expect(layoutPuts(fetchMock)).toHaveLength(0);
+  expect(sessionWrites(fetchMock)).toEqual([`DELETE ${here}/api/sessions/1`]);
+  expect(screen.getByRole("alert")).toHaveTextContent(/#1.*tmux failed/);
+  expect(screen.getByTestId("term-1")).toBeInTheDocument();
+
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await userEvent.click(terminate);
+  expect(screen.queryByTestId("term-1")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(sessionWrites(fetchMock)).toEqual(Array(2).fill(`DELETE ${here}/api/sessions/1`));
+});
+
 test("dismissing an ended tile deletes the session's row", async () => {
   const layout = { shape: { rows: 1, cols: 2 }, tiles: [{ serverId: "local", sessionId: 4 }, null] };
   const fetchMock = mockFetch(layout);
@@ -858,6 +897,26 @@ test("closing a directory terminates every running session in it", async () => {
       writes.indexOf(`POST ${here}/api/sessions/${id}/dismiss`),
     );
   }
+});
+
+test("a partial directory close keeps failed sessions visible even with matching IDs on two hosts", async () => {
+  stubRemoteServer();
+  const tiles = ["local", "r1"].map((serverId) => ({ serverId, sessionId: 1 }));
+  const fetchMock = mockFetch({ shape: { rows: 1, cols: 2 }, tiles }, [sessions[0]]);
+  render(<GridPage />);
+  await userEvent.click(await screen.findByRole("button", { name: /show only sessions in \/a/ }));
+  const serve = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) =>
+    String(url).startsWith("https://box-a:") && init?.method === "DELETE"
+      ? Promise.reject(new TypeError("offline"))
+      : serve(url, init),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /close 2 sessions in \/a/ }));
+  expect(layoutPuts(fetchMock)).toHaveLength(1);
+  expect(JSON.parse(String(layoutPuts(fetchMock)[0][1]?.body)).tiles).toEqual([tiles[1]]);
+  expect(sessionWrites(fetchMock)).not.toContain("POST https://box-a:8686/api/sessions/1/dismiss");
+  expect(soloDir()).toBe("/a");
+  expect(screen.getByRole("alert")).toHaveTextContent(/box-a.*#1/);
 });
 
 test("closing a directory honours the confirm prompt and clears its solo", async () => {

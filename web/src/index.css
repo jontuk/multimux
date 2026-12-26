@@ -218,6 +218,13 @@ a {
   font-size: 0.85rem;
 }
 
+.server-status-banner[role="alert"] {
+  position: relative;
+  z-index: 51; /* Above a maximized tile. */
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
 .ended-sessions-banner {
   position: relative;
   z-index: 51; /* Keep the action above a maximized tile (z-index: 50). */

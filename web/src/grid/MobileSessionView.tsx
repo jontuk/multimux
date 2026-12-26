@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { del, dismissSession, type FileTarget } from "../api";
+import { dismissSession, type FileTarget } from "../api";
 import type { Server } from "../servers";
 import TerminalTile, { type TerminalHandle } from "../term/TerminalTile";
 import MobileCompose from "./MobileCompose";
@@ -16,6 +16,7 @@ import { dirTintStyle } from "./dirColor";
 import { readMobileFontSize, writeMobileFontSize, type MobileFontSize as MobileFontSizeValue } from "./mobileFontSize";
 import type { MobileSession, MobileSelection } from "./mobileModel";
 import { reconcileMobileSelection } from "./mobileModel";
+import { useSessionTermination } from "./useSessionTermination";
 import { gitStateTitles, sessionTitle, TrackingMarks } from "./SessionMetadata";
 import type { Session, Tool } from "./types";
 
@@ -59,6 +60,7 @@ export default function MobileSessionView({
   const [fileTarget, setFileTarget] = useState<OpenFile | null>(null);
   const [gitAdviceTarget, setGitAdviceTarget] = useState<GitAdviceTarget | null>(null);
   const [terminating, setTerminating] = useState(false);
+  const { terminate, terminationError } = useSessionTermination();
   const pointerStart = useRef<{ id: number; x: number; y: number } | null>(null);
   const terminalRef = useRef<TerminalHandle | null>(null);
   const newSessionRef = useRef<HTMLButtonElement>(null);
@@ -115,14 +117,7 @@ export default function MobileSessionView({
   async function terminateSelected(server: Server, sessionId: number) {
     if (!window.confirm(`Terminate session #${sessionId}?`)) return;
     setTerminating(true);
-    try {
-      await del(server, `/api/sessions/${sessionId}`);
-    } catch {
-      // Session may already be gone; refresh either way.
-    }
-    // This view lists running sessions only, so the dead row would never be
-    // shown here again; delete it rather than leave it to the daemon's sweep.
-    await dismissSession(server, sessionId);
+    await terminate([{ server, id: sessionId }]);
     setTerminating(false);
     onRefresh();
   }
@@ -310,6 +305,7 @@ export default function MobileSessionView({
             </a>
           </div>
         </div>
+        {terminationError}
         {initialLoading ? (
           <div className="mobile-session-empty">Loading sessions…</div>
         ) : !selected ? (

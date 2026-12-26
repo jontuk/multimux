@@ -16,6 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/jontuk/multimux/internal/gitinfo"
 	"github.com/jontuk/multimux/internal/store"
 	"github.com/jontuk/multimux/internal/tmuxmgr"
@@ -419,9 +421,6 @@ func (s *Server) createSessionRow(toolID int64, workdir string) (store.Session, 
 // and the current-directory view agree on what the directory is called.
 func resolveSubdir(base, subdir string) (string, error) {
 	subdir = strings.TrimSpace(subdir)
-	if subdir == "" {
-		return base, nil
-	}
 	if filepath.IsAbs(subdir) {
 		return "", errors.New("subdirectory must be relative")
 	}
@@ -436,8 +435,10 @@ func resolveSubdir(base, subdir string) (string, error) {
 	if full != realBase && !strings.HasPrefix(full, realBase+string(filepath.Separator)) {
 		return "", errors.New("subdirectory must stay inside the selected directory")
 	}
-	if info, err := os.Stat(full); err != nil || !info.IsDir() {
-		return "", errors.New("subdirectory does not exist")
+	// Even a configured root can have disappeared or lost search permission.
+	// tmux can silently run the command in HOME when it can't enter the dir.
+	if info, err := os.Stat(full); err != nil || !info.IsDir() || unix.Access(full, unix.X_OK) != nil {
+		return "", errors.New("directory is unavailable")
 	}
 	return filepath.Clean(filepath.Join(base, subdir)), nil
 }

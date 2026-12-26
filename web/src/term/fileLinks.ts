@@ -22,6 +22,7 @@ function isPath(path: string): boolean {
 
 export function extractFileCandidates(text: string): FileCandidate[] {
   const urls = urlSpans(text);
+  let urlIndex = 0;
   const out: FileCandidate[] = [];
   for (const m of text.matchAll(token)) {
     const raw = m[0];
@@ -40,7 +41,10 @@ export function extractFileCandidates(text: string): FileCandidate[] {
     if (!isPath(path)) continue;
     const start = m.index + lead;
     const end = start + body.length;
-    if (urls.some(([from, to]) => start < to && end > from)) continue;
+    // Tokens and URL spans are both ordered. Walk the spans once, even
+    // when the Text view passes in a full scrollback of HTTP logs.
+    while (urlIndex < urls.length && urls[urlIndex][1] <= start) urlIndex++;
+    if (urlIndex < urls.length && urls[urlIndex][0] < end) continue;
     out.push({ start, end, path, line, col });
   }
   return out;
