@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import { FitAddon } from "@xterm/addon-fit";
 import TerminalTile, { type TerminalHandle } from "../term/TerminalTile";
 import { beginReflowHold, endReflowHold, isReflowHeld } from "../term/reflowGate";
+import { fakeTerminal } from "./helpers/fakeTerm";
 
 const touchScrollMocks = vi.hoisted(() => ({
   cleanup: vi.fn(),
@@ -910,6 +911,56 @@ test("selection is copied to the clipboard once the drag settles", async () => {
   await new Promise((r) => setTimeout(r, 250));
   expect(writeText).toHaveBeenCalledTimes(1);
   Reflect.deleteProperty(navigator, "clipboard");
+});
+
+test("Copy clean previews and replaces the automatic copy without changing ordinary copy", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  try {
+    render(<TerminalTile server={server} sessionId={7} onClose={() => {}} />);
+    act(() => FakeWebSocket.instances[0].onopen?.());
+    const rows = [
+      " ```bash",
+      "   kubectl get secret \\",
+      "     -o jsonpath='{.data.password}' | base64 -D | pbcopy",
+      " ```",
+    ];
+    const term = terminalInstances[0];
+    Object.assign(
+      term,
+      fakeTerminal(
+        80,
+        rows.map((s) => s.padEnd(70) + "·".repeat(10)),
+      ),
+      {
+        getSelectionPosition: () => ({ start: { x: 0, y: 0 }, end: { x: 4, y: 3 } }),
+      },
+    );
+    act(() => fireSelection(rows.join("\n")));
+    const button = await screen.findByRole("button", { name: "Copy clean" });
+    expect(writeText).toHaveBeenCalledWith(rows.join("\n"));
+    const clean = rows
+      .slice(1, 3)
+      .map((s) => s.trim())
+      .join("\n");
+    expect(button.nextElementSibling?.textContent).toBe(clean);
+    await userEvent.click(button);
+    expect(writeText).toHaveBeenLastCalledWith(clean);
+    expect(button).toHaveTextContent("Copied clean");
+
+    const nativeCopy = vi.fn();
+    term.element!.addEventListener("copy", nativeCopy);
+    const event = new Event("copy", { bubbles: true, cancelable: true });
+    const setData = vi.fn();
+    Object.defineProperty(event, "clipboardData", { value: { setData } });
+    term.element!.dispatchEvent(event);
+    expect(setData).toHaveBeenCalledWith("text/plain", rows.join("\n"));
+    expect(nativeCopy).not.toHaveBeenCalled();
+    act(() => fireSelection(""));
+    expect(button).not.toBeInTheDocument();
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 test("registers a file link provider alongside the url provider", () => {

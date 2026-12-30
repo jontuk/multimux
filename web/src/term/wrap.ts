@@ -12,11 +12,26 @@ import { mayJoin, softBreak, type Join } from "./unwrap";
 // starts hard against the left. A real line that happens to end at either
 // column is indistinguishable and joins too; that is the price of the missing
 // flag.
-// A resize leaves buffer lines whose length still reflects the old width, and
-// the cells past the current width hold stale text. Everything here reads
-// columns through this clamp so that text never reappears.
-export function rowWidth(term: Terminal, line: IBufferLine): number {
-  return Math.min(line.length, term.cols);
+
+// A resize can leave stale cells past term.cols. In the other direction, a
+// client wider than the shared window sees tmux's · fill right up to the
+// last cell. It isn't content or evidence of a wrap. Require the same margin
+// on a neighbouring row so a lone run of dots in the output survives.
+function fillStart(line: IBufferLine | undefined, width: number): number {
+  if (!line) return width;
+  let x = width;
+  while (x > 0 && line.getCell(x - 1)?.getChars() === "·") x--;
+  return x;
+}
+
+export function rowWidth(term: Terminal, line: IBufferLine, y: number): number {
+  const width = Math.min(line.length, term.cols);
+  const end = fillStart(line, width);
+  if (width - end < 3) return width;
+  const buf = term.buffer.active;
+  return fillStart(buf.getLine(y + 1), width) === end || (y > 0 && fillStart(buf.getLine(y - 1), width) === end)
+    ? end
+    : width;
 }
 
 function isFilled(cell: IBufferCell | undefined): boolean {
@@ -28,32 +43,45 @@ function isFilled(cell: IBufferCell | undefined): boolean {
   return chars !== " ";
 }
 
-function rowText(term: Terminal, line: IBufferLine): string {
-  return line.translateToString(true, 0, rowWidth(term, line));
+function readRow(term: Terminal, y: number) {
+  const line = term.buffer.active.getLine(y);
+  if (!line) return;
+  const width = rowWidth(term, line, y);
+  return {
+    line,
+    width,
+    y,
+    text(trim = true, from = 0, to = width) {
+      const text = line.translateToString(trim, from, to);
+      // xterm trims against the whole buffer line, including any fill.
+      return trim && width < term.cols && to === width ? text.trimEnd() : text;
+    },
+  };
 }
 
+type Row = NonNullable<ReturnType<typeof readRow>>;
+
 export function isContinued(term: Terminal, row: number): boolean {
-  const buf = term.buffer.active;
-  const line = buf.getLine(row);
-  const next = buf.getLine(row + 1);
-  if (!line || !next) return false;
-  if (next.isWrapped) return true; // a genuinely wrapped row needs no guessing
-  const nextText = rowText(term, next);
-  if (nextText.length === 0) return false;
-  const width = rowWidth(term, line);
-  if (isFilled(line.getCell(width - 1))) return true;
-  return isFilled(line.getCell(width - 2)) && isFilled(next.getCell(0)) && mayJoin(rowText(term, line), nextText);
+  const current = readRow(term, row);
+  return current !== undefined && rowBreak(term, current, false) === "wrapped";
 }
 
 // What joins a row to the next: a terminal wrap keeps the row's cells exactly,
 // while an application's wrap replaces its padding and indent.
-function rowBreak(term: Terminal, y: number): "wrapped" | Join {
-  if (isContinued(term, y)) return "wrapped";
-  const buf = term.buffer.active;
-  const line = buf.getLine(y);
-  const next = buf.getLine(y + 1);
-  if (!line || !next) return "none";
-  return softBreak(rowText(term, line), rowText(term, next), term.cols);
+function rowBreak(term: Terminal, row: Row, allowSoft: boolean): "wrapped" | Join {
+  const { line, y, width } = row;
+  const next = readRow(term, y + 1);
+  if (!next || !width) return "none";
+  if (next.line.isWrapped) return "wrapped";
+  const nextText = next.text();
+  if (!nextText) return "none";
+  const last = line.getCell(width - 1);
+  // A shell continuation still needs its newline even at the right edge.
+  if (last?.getChars() === "\\" && nextText.startsWith(" ")) return "none";
+  if (isFilled(last)) return "wrapped";
+  const atSpace = width > 1 && isFilled(line.getCell(width - 2)) && isFilled(next.line.getCell(0));
+  if (atSpace && mayJoin(row.text(), nextText)) return "wrapped";
+  return allowSoft ? softBreak(row.text(), nextText, width) : "none";
 }
 
 // Rebuilds the selected text the way xterm would, except that rows belonging to
@@ -61,19 +89,17 @@ function rowBreak(term: Terminal, y: number): "wrapped" | Join {
 // whole rows, so a partial selection copies the same way as a full one.
 // range.end.x is exclusive, matching Terminal.getSelectionPosition().
 export function selectionToText(term: Terminal, range: IBufferRange): string {
-  const buf = term.buffer.active;
   let out = "";
   let stripIndent = false;
   for (let y = range.start.y; y <= range.end.y; y++) {
-    const line = buf.getLine(y);
-    if (!line) continue;
+    const row = readRow(term, y);
+    if (!row) continue;
     const from = y === range.start.y ? range.start.x : 0;
-    const width = rowWidth(term, line);
-    const to = y === range.end.y ? Math.min(range.end.x, width) : width;
-    const sep = y < range.end.y ? rowBreak(term, y) : "none";
+    const to = y === range.end.y ? Math.min(range.end.x, row.width) : row.width;
+    const sep = y < range.end.y ? rowBreak(term, row, true) : "none";
     // Only a terminal wrap keeps its padding — trimming that row would eat
     // spaces that belong inside the line.
-    const text = line.translateToString(sep !== "wrapped", from, to);
+    const text = row.text(sep !== "wrapped", from, to);
     const start = stripIndent ? text.trimStart() : text;
     // An application's wrap often leaves a space it wrote itself, which xterm
     // counts as content and does not trim.

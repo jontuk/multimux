@@ -15,6 +15,7 @@ import { createStatCache } from "../files/statCache";
 import type { Server } from "../servers";
 import { extractFileCandidates, type FileCandidate } from "../term/fileLinks";
 import { unwrapText } from "../term/unwrap";
+import CopyClean from "../term/CopyClean";
 import { trapTab } from "./focusTrap";
 
 type Props = {
@@ -49,6 +50,7 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
   const [requestError, setRequestError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const [selection, setSelection] = useState("");
   const [stats, setStats] = useState<Map<string, FileStat>>(() => new Map());
   const [viewing, setViewing] = useState<FileTarget | null>(null);
   const [scrollGeneration, setScrollGeneration] = useState(0);
@@ -79,6 +81,7 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
       const { text, cols } = await getPaneText(server, sessionId, { signal: controller.signal });
       if (controller.signal.aborted || generation !== generationRef.current) return;
       snapshotRef.current = text;
+      setSelection("");
       setSnapshot(text);
       setCols(cols);
       setScrollGeneration((value) => value + 1);
@@ -100,6 +103,28 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
       trigger?.focus();
     };
   }, [invalidateRequests, load, open, trigger]);
+
+  useEffect(() => {
+    if (!open) return;
+    function selectionChanged() {
+      const content = contentRef.current;
+      const selection = document.getSelection();
+      // A range can cross file links, but must stay inside this snapshot.
+      if (
+        selection &&
+        !selection.isCollapsed &&
+        content?.contains(selection.anchorNode) &&
+        content.contains(selection.focusNode)
+      ) {
+        setSelection(selection.getRangeAt(0).toString());
+        setCopyStatus("");
+      } else {
+        setSelection("");
+      }
+    }
+    document.addEventListener("selectionchange", selectionChanged);
+    return () => document.removeEventListener("selectionchange", selectionChanged);
+  }, [open]);
 
   const unwrapped = useMemo(() => (snapshot === null ? null : unwrapText(snapshot, cols)), [snapshot, cols]);
   const shown = showRaw ? snapshot : unwrapped;
@@ -190,6 +215,7 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
     setSnapshot(null);
     setCols(null);
     setShowRaw(false);
+    setSelection("");
     setRequestError("");
     setCopyStatus("");
     setStats(new Map());
@@ -224,6 +250,7 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
                 title="Show line breaks exactly as captured"
                 onClick={() => {
                   setShowRaw((value) => !value);
+                  setSelection("");
                   setCopyStatus("");
                 }}
               >
@@ -241,7 +268,8 @@ export default function PaneTextReader({ server, sessionId, title, open, onClose
               </button>
             </div>
           </header>
-          <div className="pane-text-feedback" aria-live="polite">
+          <div className="pane-text-feedback pane-selection" aria-live="polite">
+            {selection && <CopyClean selection={selection} />}
             {refreshing && <span>Refreshing…</span>}
             {copyStatus && <span>{copyStatus}</span>}
             {snapshot !== null && requestError && <span className="error">{requestError}</span>}

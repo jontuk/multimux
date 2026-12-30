@@ -310,6 +310,33 @@ test("tapping a link stacks the viewer; Escape closes only the viewer", async ()
   expect(screen.getByRole("link", { name: "src/a.ts:3" })).toHaveFocus();
 });
 
+test("Copy clean only uses the reader selection, including text across links", async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const snapshot = "before\n  cat src/a.ts\n    echo 'a  b'\nafter";
+  routeFetch(snapshot, (paths) => paths.map(aStat));
+  render(<Harness />);
+  await userEvent.click(screen.getByRole("button", { name: "Open pane text" }));
+  await screen.findByRole("link", { name: "src/a.ts" });
+  const content = screen.getByTestId("pane-text-content");
+  const selection = document.getSelection()!;
+  const range = document.createRange();
+  range.setStart(content.firstChild!, "before\n".length);
+  range.setEnd(content.lastChild!, content.lastChild!.textContent!.indexOf("after"));
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  const button = screen.getByRole("button", { name: "Copy clean" });
+  await userEvent.click(button);
+  expect(writeText).toHaveBeenCalledWith("cat src/a.ts\necho 'a  b'");
+  expect(content.textContent).toBe(snapshot);
+  await userEvent.click(button);
+  expect(button).toHaveTextContent("Copy failed");
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  expect(button).not.toBeInTheDocument();
+});
+
 test("Copy all copies the same text with links present", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

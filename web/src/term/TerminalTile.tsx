@@ -17,6 +17,7 @@ import { wrapAwareLinkProvider } from "./links";
 import { installTerminalMouse } from "./mouse";
 import { installTouchScroll } from "./touchScroll";
 import { selectedText } from "./wrap";
+import CopyClean from "./CopyClean";
 import { dragHasFiles, imageFiles, quotePath, uploadImage } from "./upload";
 
 export type TerminalSizePolicy = "follow-input" | "passive";
@@ -160,6 +161,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
   const [retryNonce, setRetryNonce] = useState(0);
   // Progress or failure of an image paste/drop upload (see upload.ts).
   const [uploadNote, setUploadNote] = useState<string | null>(null);
+  const [selection, setSelection] = useState("");
 
   // Only an uninterrupted first attach gets focus. If typing began while
   // connecting, focusing now could send just the tail of a command to tmux.
@@ -545,8 +547,10 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     let copyTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const selectionSub = term.onSelectionChange(() => {
       if (copyTimeoutId) clearTimeout(copyTimeoutId);
+      setSelection("");
       copyTimeoutId = setTimeout(() => {
         const text = selectedText(term);
+        setSelection(text);
         // Insecure contexts (plain-http dev on a phone) have no clipboard API.
         if (text) void navigator.clipboard?.writeText(text).catch(() => {});
       }, 150);
@@ -560,6 +564,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       if (!text) return;
       e.clipboardData?.setData("text/plain", text);
       e.preventDefault();
+      e.stopPropagation(); // xterm's own copy listener would overwrite text/plain
     };
     captureContainer.addEventListener("copy", copyCapture, true);
 
@@ -695,6 +700,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
         style={{ height: "100%" }}
       />
       {controlsSlot && fitButton ? createPortal(fitButton, controlsSlot) : fitButton}
+      {selection && state === "open" && <CopyClean selection={selection} onlyIfChanged />}
       {uploadNote && (
         <div className="upload-note" role="status">
           {uploadNote}

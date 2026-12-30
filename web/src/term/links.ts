@@ -41,7 +41,7 @@ export function readBlock(term: Terminal, row: number): { text: string; map: Pos
   for (let y = top; y <= bottom; y++) {
     const line = buf.getLine(y);
     if (!line) continue;
-    const width = rowWidth(term, line);
+    const width = rowWidth(term, line, y);
     for (let x = 0; x < width; x++) {
       const cell = line.getCell(x);
       if (!cell || cell.getWidth() === 0) continue; // trailing half of a wide char

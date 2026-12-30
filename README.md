@@ -110,6 +110,12 @@ a new CA. Trust it on each client and remove the old one.
   tool such as Claude Code wrapped are rejoined when copied. That is a guess, so
   a full-width line can occasionally join the next; the **Text** view's **Raw**
   button shows and copies the original line breaks.
+- **Copy clean** appears after a drag when cleanup would change the text, or
+  when you select text in **Text** view. Hover over the button to preview the
+  result, then click to copy plain text. It trims each line and removes a
+  surrounding pair of Markdown code fences. Select just the command or the
+  fenced block. Shell continuations and line breaks stay intact; use ordinary
+  copy for code where indentation matters.
 - **Pasting or dropping an image** (PNG, JPEG, GIF, WebP, up to 32 MiB) onto a
   tile uploads it to that tile's daemon and pastes the saved file's path, so
   image-aware tools like Claude Code can read it even when the session is on

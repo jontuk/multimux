@@ -52,6 +52,32 @@ describe("selectionToText", () => {
     expect(text).toBe("https://example.com");
   });
 
+  it("ignores a shared tmux fill margin before judging wraps, even for partial selections", () => {
+    const rows = ["   kubectl get secret \\", "     -o jsonpath=... | pbcopy"].map((s) => s.padEnd(40) + "······");
+    const term = fakeTerminal(46, rows);
+    expect(selectionToText(term, { start: { x: 3, y: 0 }, end: { x: 16, y: 1 } })).toBe(
+      "kubectl get secret \\\n     -o jsonpath",
+    );
+    expect(selectionToText(term, { start: { x: 0, y: 1 }, end: { x: 46, y: 1 } })).toBe(
+      "     -o jsonpath=... | pbcopy",
+    );
+  });
+
+  it("keeps a shell continuation at the very edge of a pane", () => {
+    const term = fakeTerminal(8, ["mytool \\", "  --flag"]);
+    expect(selectionToText(term, { start: { x: 0, y: 0 }, end: { x: 8, y: 1 } })).toBe("mytool \\\n  --flag");
+  });
+
+  it("still joins genuine wraps at the shared window edge", () => {
+    const term = fakeTerminal(14, ["https://ex····", "ample.com ····"]);
+    expect(selectionToText(term, { start: { x: 0, y: 0 }, end: { x: 14, y: 1 } })).toBe("https://example.com");
+  });
+
+  it("keeps an isolated run of literal middle dots", () => {
+    const term = fakeTerminal(8, ["dots····", "next"]);
+    expect(selectionToText(term, { start: { x: 0, y: 0 }, end: { x: 8, y: 0 } })).toBe("dots····");
+  });
+
   it("keeps the newline between unrelated rows", () => {
     const term = fakeTerminal(10, ["one", "two"]);
     const text = selectionToText(term, { start: { x: 0, y: 0 }, end: { x: 3, y: 1 } });

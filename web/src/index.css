@@ -1216,6 +1216,59 @@ a {
   pointer-events: none;
 }
 
+.copy-clean {
+  position: relative;
+  z-index: 6;
+  user-select: none;
+}
+
+.terminal-tile .copy-clean {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  left: 0.75rem;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.copy-clean button {
+  pointer-events: auto;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--accent);
+  font: 0.8rem var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.copy-clean pre {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.25rem);
+  width: max-content;
+  max-width: min(42rem, 100%);
+  max-height: 10rem;
+  overflow: hidden;
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--tile-border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 0.8rem/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.copy-clean button:is(:hover, :focus-visible) + pre {
+  display: block;
+}
+
 .fit-session-button {
   position: absolute;
   z-index: 2;
@@ -1807,6 +1860,23 @@ a {
   padding: 0.25rem 0.8rem;
   color: var(--muted);
   font: 0.75rem var(--mono);
+}
+
+.pane-text-feedback.pane-selection {
+  display: flex;
+  align-items: center;
+  min-height: 2.5rem;
+}
+
+.pane-selection .copy-clean {
+  order: 1;
+  margin-left: auto;
+}
+
+.pane-selection .copy-clean pre {
+  max-width: min(42rem, 85vw);
+  top: calc(100% + 0.25rem);
+  bottom: auto;
 }
 
 .pane-text-loading,
