@@ -71,6 +71,73 @@ async function setup(text = "per-attempt measurements", touchScrollback = false)
   return { screen, input, onOpenFile };
 }
 
+function androidTerminal() {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14)");
+  const { Socket, input, textarea } = renderTerminal(false, true);
+  Socket.instance.open();
+  textarea.focus();
+  function edit(value: string, data: string | null, inputType = "insertText") {
+    fireEvent.keyDown(textarea, { key: "Unidentified", keyCode: 229 });
+    textarea.value = value;
+    fireEvent.input(textarea, { inputType, data, composed: true });
+    fireEvent.keyUp(textarea, { key: "Unidentified", keyCode: 229 });
+  }
+  return { textarea, input, edit };
+}
+
+// xterm checks the textarea in a timer after keyCode 229. Let those timers
+// run before asserting on the bytes sent to the PTY.
+const afterInput = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("Android edits in the same turn send each letter once, including intentional repeats", async () => {
+  const { edit, input } = androidTerminal();
+  edit("b", "b");
+  edit("bo", "o");
+  edit("boo", "o");
+  await afterInput();
+  expect(input.join("")).toBe("boo");
+});
+
+test("Android replacing a word does not resend the entire command", async () => {
+  const { edit, input } = androidTerminal();
+  edit("echo cat", "echo cat");
+  await afterInput();
+  edit("echo car", "car", "insertReplacementText");
+  await afterInput();
+  expect(input.join("")).toBe("echo cat\x7fr");
+});
+
+test("Android handles backspace and leaves physical keys to xterm", async () => {
+  const { textarea, input, edit } = androidTerminal();
+  edit("a🙂", "a🙂");
+  edit("a", null, "deleteContentBackward");
+  await userEvent.keyboard("b");
+  fireEvent.keyDown(textarea, { key: "Enter", keyCode: 13 });
+  await afterInput();
+  expect(input.join("")).toBe("a🙂\x7fb\r");
+  expect(textarea.value).toBe("");
+});
+
+test("Android committing a composition and a space together sends both just once", async () => {
+  const { textarea, input, edit } = androidTerminal();
+  fireEvent.keyDown(textarea, { key: "Unidentified", keyCode: 229 });
+  fireEvent.compositionStart(textarea);
+  fireEvent.compositionUpdate(textarea, { data: "猫" });
+  textarea.value = "猫";
+  fireEvent.input(textarea, { inputType: "insertCompositionText", data: "猫", isComposing: true, composed: true });
+  expect(input).toEqual([]);
+  fireEvent.compositionEnd(textarea, { data: "猫" });
+  textarea.value = "猫 ";
+  fireEvent.input(textarea, { inputType: "insertText", data: " ", composed: true });
+  fireEvent.keyUp(textarea, { key: "Unidentified", keyCode: 229 });
+  await afterInput();
+  expect(input.join("")).toBe("猫 ");
+  edit("猫 a", "a");
+  edit("猫 ab", "b");
+  await afterInput();
+  expect(input.join("")).toBe("猫 ab");
+});
+
 test("typing while a new terminal connects cannot send the tail of a command", async () => {
   const { Socket, input, textarea } = renderTerminal(true);
   await userEvent.keyboard("echo ");

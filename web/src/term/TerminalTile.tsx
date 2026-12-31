@@ -14,6 +14,7 @@ import { encodeResize, parseServerText } from "./protocol";
 import { isReflowHeld, onReflowRelease } from "./reflowGate";
 import { fileLinkProvider } from "./fileLinks";
 import { wrapAwareLinkProvider } from "./links";
+import { installAndroidInput } from "./androidInput";
 import { installTerminalMouse } from "./mouse";
 import { installTouchScroll } from "./touchScroll";
 import { selectedText } from "./wrap";
@@ -223,6 +224,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     );
     const fileLinkRegistration = term.registerLinkProvider(fileLinks);
     term.open(containerRef.current!);
+    const disposeAndroidInput = installAndroidInput(term);
 
     // The WebGL renderer, held only while this tile has a box. A tile the dir
     // filter has hidden stays mounted for its socket and its buffer, neither
@@ -669,6 +671,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       window.removeEventListener("focus", resyncSize);
       document.removeEventListener("visibilitychange", resyncOnVisible);
       fitSharedSizeRef.current = () => {};
+      disposeAndroidInput();
       disposeTouchScroll();
       if (webglRetryId) clearTimeout(webglRetryId);
       // term.dispose() takes the addon with it; only the context needs help.
