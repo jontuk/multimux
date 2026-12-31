@@ -8,8 +8,17 @@ import (
 
 func resizeAllowed(t *testing.T, c *ArbConn, cols, rows uint16, active bool) bool {
 	t.Helper()
+	mode := ResizeNormal
+	if active {
+		mode = ResizeActive
+	}
+	return resizeWithMode(t, c, cols, rows, mode)
+}
+
+func resizeWithMode(t *testing.T, c *ArbConn, cols, rows uint16, mode ResizeMode) bool {
+	t.Helper()
 	allowed := false
-	if err := c.Resize(cols, rows, active, func(resizeWindow bool) error {
+	if err := c.Resize(cols, rows, mode, func(resizeWindow bool) error {
 		allowed = resizeWindow
 		return nil
 	}); err != nil {
@@ -254,7 +263,7 @@ func TestFailedWindowResizeIsNotRememberedAsApplied(t *testing.T) {
 	defer owner.Unregister()
 
 	failed := errors.New("tmux gone")
-	if err := owner.Resize(129, 76, true, func(bool) error { return failed }); err != failed {
+	if err := owner.Resize(129, 76, ResizeActive, func(bool) error { return failed }); err != failed {
 		t.Fatalf("Resize error = %v, want %v", err, failed)
 	}
 	if !resizeAllowed(t, owner, 129, 76, true) {
@@ -294,6 +303,24 @@ func TestPassiveConnectionDoesNotResizeSharedWindow(t *testing.T) {
 	}
 	if _, _, reapplied := claimInput(t, phone); reapplied {
 		t.Fatal("passive input must not reapply shared dimensions")
+	}
+}
+
+func TestKeyboardDismissalResizesOnlyWhilePhoneOwnsWindow(t *testing.T) {
+	a := NewArbiter()
+	phone := a.Register("mm-1", "phone", SizePolicyPassive)
+	desktop := a.Register("mm-1", "desktop", SizePolicyFollowInput)
+	defer phone.Unregister()
+	defer desktop.Unregister()
+
+	if resizeWithMode(t, phone, 60, 40, ResizeIfOwner) {
+		t.Fatal("dismissal must not claim an unowned window")
+	}
+	if !resizeAllowed(t, phone, 60, 20, true) || !resizeWithMode(t, phone, 60, 40, ResizeIfOwner) {
+		t.Fatal("opening the keyboard should fit the window and dismissal should expand it")
+	}
+	if !resizeAllowed(t, desktop, 160, 50, true) || resizeWithMode(t, phone, 60, 40, ResizeIfOwner) {
+		t.Fatal("dismissal must not steal the window back from the desktop")
 	}
 }
 
@@ -338,7 +365,7 @@ func TestResizeApplicationIsSerializedWithOwnership(t *testing.T) {
 	errs := make(chan error, 2)
 
 	go func() {
-		errs <- first.Resize(129, 76, true, func(bool) error {
+		errs <- first.Resize(129, 76, ResizeActive, func(bool) error {
 			close(firstStarted)
 			<-releaseFirst
 			applied <- "first"
@@ -348,7 +375,7 @@ func TestResizeApplicationIsSerializedWithOwnership(t *testing.T) {
 	<-firstStarted
 
 	go func() {
-		errs <- second.Resize(97, 76, true, func(bool) error {
+		errs <- second.Resize(97, 76, ResizeActive, func(bool) error {
 			applied <- "second"
 			return nil
 		})
@@ -386,7 +413,7 @@ func TestResizeApplicationDoesNotBlockOtherSessions(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- first.Resize(129, 76, true, func(bool) error {
+		firstDone <- first.Resize(129, 76, ResizeActive, func(bool) error {
 			close(firstStarted)
 			<-releaseFirst
 			return nil
@@ -396,7 +423,7 @@ func TestResizeApplicationDoesNotBlockOtherSessions(t *testing.T) {
 
 	secondDone := make(chan error, 1)
 	go func() {
-		secondDone <- second.Resize(97, 76, true, func(bool) error {
+		secondDone <- second.Resize(97, 76, ResizeActive, func(bool) error {
 			return nil
 		})
 	}()

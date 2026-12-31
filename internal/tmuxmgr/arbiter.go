@@ -67,6 +67,15 @@ const (
 	SizePolicyPassive
 )
 
+// ResizeMode specifies whether a resize may take ownership of the window.
+type ResizeMode uint8
+
+const (
+	ResizeNormal  ResizeMode = iota // use the connection's size policy
+	ResizeActive                    // deliberate interaction claims the window
+	ResizeIfOwner                   // e.g. keyboard dismissal: never claim or inherit
+)
+
 // ArbConn is one connection's handle on the arbiter.
 type ArbConn struct {
 	arb          *Arbiter
@@ -163,10 +172,16 @@ func (a *Arbiter) present(clientID string) bool {
 	return ok && a.now().Sub(at) <= presenceWindow
 }
 
-// mayResize reports whether this follow-input conn's ordinary resize may touch
-// the window. Callers hold arb.mu.
-func (c *ArbConn) mayResize() bool {
+// mayResize reports whether a resize can touch the window without an
+// explicit claim. Callers hold arb.mu.
+func (c *ArbConn) mayResize(mode ResizeMode) bool {
 	s := c.session
+	if mode == ResizeIfOwner {
+		return s.ownerID != "" && s.ownerID == c.clientID
+	}
+	if c.sizePolicy != SizePolicyFollowInput {
+		return false
+	}
 	if s.ownerID == "" || s.ownerID == c.clientID {
 		return true
 	}
@@ -184,7 +199,7 @@ func (c *ArbConn) mayResize() bool {
 
 // Resize records the dims this conn wants and applies the resize while the
 // session's resize sequence is locked. An active resize claims ownership.
-func (c *ArbConn) Resize(cols, rows uint16, active bool, apply func(resizeWindow bool) error) error {
+func (c *ArbConn) Resize(cols, rows uint16, mode ResizeMode, apply func(resizeWindow bool) error) error {
 	c.session.resizeMu.Lock()
 	defer c.session.resizeMu.Unlock()
 
@@ -194,11 +209,12 @@ func (c *ArbConn) Resize(cols, rows uint16, active bool, apply func(resizeWindow
 		return nil
 	}
 	c.cols, c.rows = cols, rows
+	active := mode == ResizeActive
 	if active {
 		c.arb.lastHuman[c.clientID] = c.arb.now() // an active resize is a gesture
 	}
-	allowed := c.sizePolicy == SizePolicyFollowInput && c.mayResize()
 	prev := c.session.ownerID
+	allowed := c.mayResize(mode)
 	// The client is not the connection: another tab of the same browser may
 	// have sized the window since, so only the same dims make this a repeat.
 	repeatActive := active && prev == c.clientID && c.sizePolicy == SizePolicyFollowInput &&
@@ -211,7 +227,7 @@ func (c *ArbConn) Resize(cols, rows uint16, active bool, apply func(resizeWindow
 		// Desktop interaction sends an active resize before every input. When
 		// this client owns the window and these are the dims last applied to
 		// it, do not run tmux resize-window per keystroke. A passive active
-		// resize is the explicit Fit action and always applies.
+		// resize is a phone fit (button or keyboard opening) and always applies.
 		allowed = !repeatActive
 		switch {
 		case prev == c.clientID:

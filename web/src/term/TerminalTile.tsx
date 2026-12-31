@@ -10,7 +10,8 @@ import { createStatCache } from "../files/statCache";
 import type { Server } from "../servers";
 import type { Session } from "../grid/types";
 import { clientId } from "../clientId";
-import { encodeResize, parseServerText } from "./protocol";
+import { encodeResize, parseServerText, type ResizeMode } from "./protocol";
+import { mobileKeyboard } from "./mobileKeyboard";
 import { isReflowHeld, onReflowRelease } from "./reflowGate";
 import { fileLinkProvider } from "./fileLinks";
 import { wrapAwareLinkProvider } from "./links";
@@ -309,13 +310,15 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     // The last active resize this socket carried, for claimForInteraction.
     let claimed: { cols: number; rows: number; at: number } | null = null;
 
-    function sendResize(active = false) {
+    const keyboard = sizePolicy === "passive" ? mobileKeyboard(containerRef.current!) : null;
+
+    function sendResize(mode: ResizeMode = "normal") {
       if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(encodeResize(term.cols, term.rows, active));
+        ws.send(encodeResize(term.cols, term.rows, mode));
         // A passive resize means the box, the tab's focus, or the socket just
         // changed, so the next gesture claims afresh rather than being counted
         // a repeat.
-        claimed = active ? { cols: term.cols, rows: term.rows, at: Date.now() } : null;
+        claimed = mode === "active" ? { cols: term.cols, rows: term.rows, at: Date.now() } : null;
       }
     }
 
@@ -328,7 +331,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
         const elapsed = Date.now() - claimed.at;
         if (elapsed >= 0 && elapsed < CLAIM_REPEAT_MS) return;
       }
-      sendResize(true);
+      sendResize("active");
     }
 
     // A tile the dir filter has hidden is display:none, so it has no box to
@@ -393,7 +396,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
 
     fitSharedSizeRef.current = () => {
       fitToBox();
-      sendResize(true);
+      sendResize("active");
     };
 
     function connect() {
@@ -431,6 +434,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       };
       ws.onclose = async () => {
         if (closed) return;
+        keyboard?.reset();
         term.textarea?.blur();
         setState("offline");
         const kind = await classifyClose(serverRef.current, sessionId);
@@ -473,7 +477,8 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
     // terminal-protocol replies generated while parsing server output.
     const claimInteractionCapture = () => claimForInteraction();
     captureContainer.addEventListener("paste", claimInteractionCapture, true);
-    captureContainer.addEventListener("pointerdown", claimInteractionCapture, true);
+    const pointerDown = keyboard?.pointerDown ?? claimInteractionCapture;
+    captureContainer.addEventListener("pointerdown", pointerDown, true);
     captureContainer.addEventListener("wheel", claimInteractionCapture, true);
 
     // Image paste/drop: upload to this tile's daemon and paste the saved path
@@ -581,7 +586,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       if (sizePolicy !== "follow-input" || pendingFocus.current) return;
       const activation = navigator.userActivation as UserActivation | undefined;
       if (activation && !activation.isActive) return;
-      sendResize(true);
+      sendResize("active");
     };
     captureContainer.addEventListener("focusin", claimOnFocus);
     // Whatever happens while focus is elsewhere, the first gesture back claims.
@@ -599,12 +604,12 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       sendInput(data);
     });
     // A splitter drag moves this tile's box every frame; defer to one refit on
-    // release instead of reflowing xterm and resizing the PTY per frame. The
-    // catch-up call is a passive sendResize(), so ownership is unaffected.
+    // release instead of reflowing xterm and resizing the PTY per frame.
+    // Only a phone keyboard opening after a tap can claim during reflow.
     let reflowPending = false;
     const reflow = () => {
       fitToBox();
-      sendResize();
+      sendResize(keyboard?.reflow());
     };
     const ro = new ResizeObserver(() => {
       // Before the refit, so a tile coming back is fitted with the renderer it
@@ -622,16 +627,17 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       reflowPending = false;
       reflow();
     });
-    // Re-sync dims after the tab comes back; the listener args must not leak
-    // into sendResize's active parameter.
+    // Re-sync dims after the tab comes back without claiming ownership.
     const resyncSize = () => sendResize();
     // Not when the tab is the one going away: another tab of this browser is
     // the same client to the Arbiter, so a resize from here would be the
     // owner's and put the shared window at the dims of a tab nobody can see.
     // The claim is still forgotten, as for any other loss of focus.
     const resyncOnVisible = () => {
-      if (document.visibilityState === "hidden") forgetClaim();
-      else resyncSize();
+      if (document.visibilityState === "hidden") {
+        keyboard?.reset();
+        forgetClaim();
+      } else resyncSize();
     };
     window.addEventListener("focus", resyncSize);
     document.addEventListener("visibilitychange", resyncOnVisible);
@@ -648,7 +654,7 @@ const TerminalTile = forwardRef<TerminalHandle, Props>(function TerminalTile(
       }
       captureContainer.removeEventListener("keydown", shiftEnterCapture, true);
       captureContainer.removeEventListener("paste", claimInteractionCapture, true);
-      captureContainer.removeEventListener("pointerdown", claimInteractionCapture, true);
+      captureContainer.removeEventListener("pointerdown", pointerDown, true);
       captureContainer.removeEventListener("wheel", claimInteractionCapture, true);
       disposed = true;
       if (noteTimeoutId) clearTimeout(noteTimeoutId);

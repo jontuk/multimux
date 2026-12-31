@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { FitAddon } from "@xterm/addon-fit";
 import TerminalTile, { type TerminalHandle } from "../term/TerminalTile";
 import { beginReflowHold, endReflowHold, isReflowHeld } from "../term/reflowGate";
@@ -803,6 +803,74 @@ test("passive terminal interaction never claims size ownership", () => {
   });
 
   expect(resizeFrames(ws)).not.toContainEqual(expect.objectContaining({ active: true }));
+});
+
+function phoneKeyboard() {
+  const viewport = { height: 760, scale: 1 };
+  const original = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(window, "visualViewport", original);
+    else Reflect.deleteProperty(window, "visualViewport");
+  });
+  vi.spyOn(FitAddon.prototype, "fit").mockImplementation(() => {
+    terminalInstances[0].rows = Math.floor(tileBox.height / 20);
+  });
+  render(<TerminalTile server={server} sessionId={7} onClose={() => {}} sizePolicy="passive" />);
+  const ws = FakeWebSocket.instances[0];
+  ws.readyState = FakeWebSocket.OPEN;
+  act(() => ws.onopen?.());
+  const field = document.createElement("textarea");
+  terminalInstances[0].element!.append(field);
+  function tap() {
+    field.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    field.focus();
+  }
+  function resize(height: number, tile: number) {
+    viewport.height = height;
+    tileBox.height = tile;
+    act(() => FakeResizeObserver.instances[0].cb());
+    return lastResize(ws);
+  }
+  return { tap, resize, field, viewport };
+}
+
+test.each([true, false])("phone fits on keyboard open and expands only if still owner (blur: %s)", (blur) => {
+  vi.useFakeTimers();
+  const { tap, resize, field } = phoneKeyboard();
+  tap();
+  // The key bar can appear before the debounced app height updates.
+  expect(resize(460, 550)).toMatchObject({ active: false });
+  expect(resize(460, 250)).toMatchObject({ active: true, rows: 12 });
+  tap(); // touching the terminal again must not lose the pending dismissal
+  expect(resize(450, 230)).toMatchObject({ active: false, ifOwner: true, rows: 11 });
+  vi.advanceTimersByTime(1000);
+  if (blur) field.blur();
+  expect(resize(760, 560)).toEqual({ type: "resize", cols: 80, rows: 28, active: false, ifOwner: true });
+  expect(resize(760, 600)).toEqual({ type: "resize", cols: 80, rows: 30, active: false, ifOwner: true });
+  vi.advanceTimersByTime(1000);
+  expect(resize(780, 620)).toEqual({ type: "resize", cols: 80, rows: 31, active: false });
+  tap();
+  expect(resize(460, 250)).toMatchObject({ active: true });
+});
+
+test("phone ignores viewport changes without a recent terminal tap and focus, and pinch zoom", () => {
+  vi.useFakeTimers();
+  const { tap, resize, field, viewport } = phoneKeyboard();
+  field.focus();
+  expect(resize(460, 250)).toMatchObject({ active: false });
+  resize(760, 600);
+  tap();
+  vi.advanceTimersByTime(5000);
+  expect(resize(460, 250)).toMatchObject({ active: false });
+  resize(760, 600);
+  tap();
+  field.blur();
+  expect(resize(460, 250)).toMatchObject({ active: false });
+  resize(760, 600);
+  tap();
+  viewport.scale = 2;
+  expect(resize(380, 220)).toMatchObject({ active: false });
 });
 
 test("a passive terminal portals Fit into the supplied controls target", () => {

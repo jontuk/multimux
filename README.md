@@ -19,7 +19,9 @@ survive browser disconnects and daemon restarts while the tmux server is running
 - **Multi-host grid** — tiles from several daemons in one tab, coordinated
   entirely in the browser via bearer tokens; daemons never talk to each other.
 - **Shared-window sizing** — the window follows input in the desktop grid.
-  On mobile, tap **Fit** to resize the shared window to your screen.
+  On mobile, tap the terminal to fit the window above the on-screen keyboard.
+  Dismissing the keyboard expands it again unless another device has taken
+  over. Tap **Fit** to resize manually.
 - **Git-aware tiles** — branch, dirty state, and GitHub link per session, with
   colour-coding by working directory. A monorepo where `git status` is slow is
   checked less often rather than pinning a core, and its tile offers the git

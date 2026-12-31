@@ -1,7 +1,7 @@
 import { encodeResize, parseServerText } from "../term/protocol";
 
 test("encodeResize marks an active page", () => {
-  expect(JSON.parse(encodeResize(120, 40, true))).toEqual({
+  expect(JSON.parse(encodeResize(120, 40, "active"))).toEqual({
     type: "resize",
     cols: 120,
     rows: 40,
@@ -10,7 +10,7 @@ test("encodeResize marks an active page", () => {
 });
 
 test("encodeResize marks an inactive page", () => {
-  expect(JSON.parse(encodeResize(80, 24, false))).toEqual({
+  expect(JSON.parse(encodeResize(80, 24, "normal"))).toEqual({
     type: "resize",
     cols: 80,
     rows: 24,

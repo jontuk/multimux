@@ -108,10 +108,21 @@ func ptySizePolicy(r *http.Request) tmuxmgr.SizePolicy {
 }
 
 type resizeMsg struct {
-	Type   string `json:"type"`
-	Cols   uint16 `json:"cols"`
-	Rows   uint16 `json:"rows"`
-	Active bool   `json:"active"`
+	Type    string `json:"type"`
+	Cols    uint16 `json:"cols"`
+	Rows    uint16 `json:"rows"`
+	Active  bool   `json:"active"`
+	IfOwner bool   `json:"ifOwner"`
+}
+
+func (m resizeMsg) mode() tmuxmgr.ResizeMode {
+	if m.IfOwner {
+		return tmuxmgr.ResizeIfOwner
+	}
+	if m.Active {
+		return tmuxmgr.ResizeActive
+	}
+	return tmuxmgr.ResizeNormal
 }
 
 func (s *Server) handlePTY(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +268,7 @@ readLoop:
 		case websocket.TextMessage:
 			var msg resizeMsg
 			if json.Unmarshal(data, &msg) == nil && msg.Type == "resize" && msg.Cols > 0 && msg.Rows > 0 {
-				if err := arb.Resize(msg.Cols, msg.Rows, msg.Active, func(resizeWindow bool) error {
+				if err := arb.Resize(msg.Cols, msg.Rows, msg.mode(), func(resizeWindow bool) error {
 					return ptyConn.Resize(msg.Cols, msg.Rows, resizeWindow)
 				}); err != nil {
 					slog.Debug("resize", "err", err)

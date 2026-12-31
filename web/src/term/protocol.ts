@@ -1,5 +1,13 @@
-export function encodeResize(cols: number, rows: number, active: boolean): string {
-  return JSON.stringify({ type: "resize", cols, rows, active });
+export type ResizeMode = "normal" | "active" | "if-owner";
+
+export function encodeResize(cols: number, rows: number, mode: ResizeMode): string {
+  return JSON.stringify({
+    type: "resize",
+    cols,
+    rows,
+    active: mode === "active",
+    ifOwner: mode === "if-owner" || undefined,
+  });
 }
 
 export function parseServerText(data: string): { type: string } | null {

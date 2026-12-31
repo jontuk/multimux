@@ -122,6 +122,37 @@ func TestPTYBinaryDataDoesNotClaimWindow(t *testing.T) {
 	}
 }
 
+func TestPTYMobileKeyboardResize(t *testing.T) {
+	s, st, token := newTmuxTestServer(t)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	tool, _ := st.CreateTool("sh", "sh")
+	dir, _ := st.CreateDir("tmp", t.TempDir())
+	w := do(t, s, "POST", "/api/sessions", token, fmt.Sprintf(`{"toolId":%d,"dirId":%d}`, tool.ID, dir.ID))
+	sess := onlySession(t, w)
+
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + fmt.Sprintf("/ws/pty/%d?token=%s&size=passive&client=phone", sess.ID, token)
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// tmux can update the pane PTY asynchronously after resize-window.
+	// Observe it from a running program inside tmux, not the attach PTY.
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"resize","cols":60,"rows":15,"active":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("while :; do stty size; sleep 0.1; done\r")); err != nil {
+		t.Fatal(err)
+	}
+	readPTYUntil(t, conn, "15 60")
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"resize","cols":60,"rows":35,"active":false,"ifOwner":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	readPTYUntil(t, conn, "35 60")
+}
+
 func TestPTYBridgeEcho(t *testing.T) {
 	s, st, token := newTmuxTestServer(t)
 	ts := httptest.NewServer(s.Handler())
